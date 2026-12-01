@@ -1,4 +1,4 @@
-# Encoder by Maximilian
+# Ordnern
 
 Verschlüsselter Dateitresor für Windows 11 (64 Bit).
 
@@ -7,11 +7,11 @@ Verschlüsselter Dateitresor für Windows 11 (64 Bit).
 3. Füge Dateien oder Ordner hinzu. Öffne Ordner und Bilder per Doppelklick oder über **Öffnen**. Mit **Nach oben** gelangst du zum übergeordneten Ordner. Mit **Ansicht** wechselst du zwischen Liste und kleinen, mittleren oder großen Symbolen. Bilder und unterstützte Videos erhalten eine Miniatur. JPEG-, PNG-, BMP-, GIF- und TIFF-Bilder lassen sich im Tresorfenster ansehen. MP4 und weitere unterstützte Videoformate werden in einem eigenen Fenster abgespielt. Dafür wird die Microsoft Edge WebView2 Runtime benötigt. Hochkantvideos passen vollständig in das Fenster und behalten ihre Proportionen. Über **Vollbild** füllt der Videoplayer den aktuellen Bildschirm. Mit **Vollbild verlassen** oder **Esc** wechselst du zurück. Ob ein Video abspielbar ist, hängt auch von seinem Codec ab.
 4. Über **Sperren** schließt du die Bild- und Videofenster und sperrst den Tresor sofort. Beim Schließen der App werden ebenfalls alle Medienansichten geschlossen. Beim nächsten Start brauchst du wieder dein Passwort. Bei einer Windows-Sitzungssperre oder nach fünf Minuten Inaktivität sperrt sich der Tresor automatisch.
 
-Der Tresor liegt unter `%LOCALAPPDATA%\Encoder by Maximilian\vault`. Im Explorer sind dort verschlüsselte Dateien mit internen Namen sichtbar. Originale bleiben beim Import an ihrem bisherigen Speicherort. Beim Export entsteht eine unverschlüsselte Kopie. Bewahre das Passwort sicher auf, da es keinen Passwort-Reset gibt.
+Beim Update von Encoder by Maximilian übernimmt Ordnern den vorhandenen Tresor. Der Tresor liegt unter `%LOCALAPPDATA%\Encoder by Maximilian\vault`. Im Explorer sind dort verschlüsselte Dateien mit internen Namen sichtbar. Originale bleiben beim Import an ihrem bisherigen Speicherort. Beim Export entsteht eine unverschlüsselte Kopie. Bewahre das Passwort sicher auf, da es keinen Passwort-Reset gibt.
 
 Über **Sicherung erstellen** kannst du eine verschlüsselte `.encvault`-Datei auf einem anderen Laufwerk speichern. Beim Einrichten eines leeren Tresors steht **Aus Sicherung wiederherstellen** zur Verfügung. Benötigt wird das Passwort, das beim Erstellen der Sicherung galt.
 
-Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt der Programmordner unter `%LOCALAPPDATA%\Programs\Encoder by Maximilian` auf dem Windows-Laufwerk. Im Installer kannst du einen anderen leeren Ordner auswählen. Über **Einstellungen → Apps → Installierte Apps** entfernst du den Programmordner, seine Verknüpfungen und den Deinstallationseintrag. Der separate Tresor bleibt erhalten.
+Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt der Programmordner unter `%LOCALAPPDATA%\Programs\Ordnern` auf dem Windows-Laufwerk. Im Installer kannst du einen anderen leeren Ordner auswählen. Über **Einstellungen → Apps → Installierte Apps** entfernst du den Programmordner, seine Verknüpfungen und den Deinstallationseintrag. Der separate Tresor bleibt erhalten.
 
 ## Updates
 

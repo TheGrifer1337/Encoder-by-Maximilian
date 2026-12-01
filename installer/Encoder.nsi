@@ -14,7 +14,8 @@ Unicode True
     !define VERSION "1.0.0"
 !endif
 
-!define PRODUCT "Encoder by Maximilian"
+!define PRODUCT "Ordnern"
+!define LEGACY_PRODUCT "Encoder by Maximilian"
 !define APP "Encoder-by-Maximilian.exe"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\EncoderByMaximilian"
 !define MUI_ICON "safe.ico"
@@ -48,7 +49,7 @@ Var Guard
 
 Function .onInit
     ${IfNot} ${RunningX64}
-        MessageBox MB_ICONSTOP "Encoder by Maximilian benötigt Windows mit 64 Bit." /SD IDOK
+        MessageBox MB_ICONSTOP "${PRODUCT} benötigt Windows mit 64 Bit." /SD IDOK
         SetErrorLevel 1
         Quit
     ${EndIf}
@@ -72,9 +73,9 @@ Function .onVerifyInstDir
     ${AndIf} $INSTDIR != $Installed
         Abort
     ${EndIf}
-    StrLen $0 "$LOCALAPPDATA\${PRODUCT}\"
+    StrLen $0 "$LOCALAPPDATA\${LEGACY_PRODUCT}\"
     StrCpy $1 "$INSTDIR\" $0
-    ${If} $1 == "$LOCALAPPDATA\${PRODUCT}\"
+    ${If} $1 == "$LOCALAPPDATA\${LEGACY_PRODUCT}\"
         Abort
     ${EndIf}
     ${If} $Installed == ""
@@ -92,7 +93,7 @@ Function .onVerifyInstDir
     ${EndIf}
 FunctionEnd
 
-Section "Encoder by Maximilian" Main
+Section "${PRODUCT}" Main
     SetShellVarContext current
     Call .onVerifyInstDir
     SetOutPath "$INSTDIR"
@@ -117,14 +118,17 @@ replace:
     WriteRegStr HKCU "${KEY}" "DisplayName" "${PRODUCT}"
     WriteRegStr HKCU "${KEY}" "Publisher" "Maximilian"
     WriteRegStr HKCU "${KEY}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${KEY}" "DisplayIcon" "$\"$INSTDIR\${APP}$\",0"
+    WriteRegStr HKCU "${KEY}" "DisplayIcon" "$\"$WINDIR\explorer.exe$\",0"
     WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "${KEY}" "UninstallString" "$\"$INSTDIR\Deinstallieren.exe$\""
     WriteRegDWORD HKCU "${KEY}" "NoModify" 1
     WriteRegDWORD HKCU "${KEY}" "NoRepair" 1
     CreateDirectory "$SMPROGRAMS\${PRODUCT}"
-    CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\${APP}"
-    CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\${APP}"
+    CreateShortcut "$SMPROGRAMS\${PRODUCT}\${PRODUCT}.lnk" "$INSTDIR\${APP}" "" "$WINDIR\explorer.exe" 0
+    CreateShortcut "$DESKTOP\${PRODUCT}.lnk" "$INSTDIR\${APP}" "" "$WINDIR\explorer.exe" 0
+    Delete "$DESKTOP\${LEGACY_PRODUCT}.lnk"
+    Delete "$SMPROGRAMS\${LEGACY_PRODUCT}\${LEGACY_PRODUCT}.lnk"
+    RMDir "$SMPROGRAMS\${LEGACY_PRODUCT}"
     Delete "$INSTDIR\Encoder-previous.exe"
     FileClose $Guard
     Delete "$INSTDIR\.encoder-install"
@@ -139,7 +143,7 @@ installError:
         FileClose $Guard
         Delete "$INSTDIR\.encoder-install"
     ${EndIf}
-    MessageBox MB_ICONSTOP "Die Installation konnte nicht abgeschlossen werden. Schließe Encoder und prüfe den Installationsordner." /SD IDOK
+    MessageBox MB_ICONSTOP "Die Installation konnte nicht abgeschlossen werden. Schließe ${PRODUCT} und prüfe den Installationsordner." /SD IDOK
     SetErrorLevel 1
     Abort
 finished:
@@ -163,7 +167,7 @@ Section "Uninstall"
     RMDir "$INSTDIR"
     Goto done
 blocked:
-    MessageBox MB_ICONSTOP "Schließe Encoder, bevor du das Programm deinstallierst." /SD IDOK
+    MessageBox MB_ICONSTOP "Schließe ${PRODUCT}, bevor du das Programm deinstallierst." /SD IDOK
     SetErrorLevel 1
     Abort
 done:

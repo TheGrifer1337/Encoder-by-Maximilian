@@ -125,7 +125,11 @@ jobs:
               $parameters.SigningKey = $keyFile
             }
             ./scripts/Build-Release.ps1 @parameters
-            ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe
+            $previous = Join-Path $env:RUNNER_TEMP 'previous-installer'
+            gh release download --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $previous
+            if ($LASTEXITCODE -ne 0) { throw 'Die Vorgängerversion für den Updatetest fehlt.' }
+            ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe `
+              -PreviousInstaller (Join-Path $previous 'Encoder-by-Maximilian-Setup.exe')
             $zip = "out/release/Encoder-by-Maximilian-$env:RELEASE_VERSION-Windows.zip"
             Compress-Archive -LiteralPath 'out/release/Encoder-by-Maximilian-Setup.exe' -DestinationPath $zip
             $files = @('out/release/Encoder-by-Maximilian-Setup.exe', $zip)
@@ -135,7 +139,7 @@ jobs:
               $visibility = '--latest'
             }
             gh release create "v$env:RELEASE_VERSION" @files --target $env:GITHUB_SHA $visibility `
-              --title "Encoder by Maximilian $env:RELEASE_VERSION" --generate-notes
+              --title "Ordnern $env:RELEASE_VERSION" --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'GitHub konnte das Release nicht veröffentlichen.' }
           } finally {
             Remove-Item $keyFile -ErrorAction SilentlyContinue

@@ -5,9 +5,10 @@ namespace Encoder.App;
 
 internal static class Program
 {
-    internal const string Name = "Encoder by Maximilian";
+    internal const string Name = "Ordnern";
+    internal const string UpdateProduct = "Encoder by Maximilian";
     internal static readonly string Data = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), UpdateProduct);
     internal static readonly string VaultPath = Path.Combine(Data, "vault");
     internal static readonly Version Version =
         typeof(Program).Assembly.GetName().Version!;
@@ -23,7 +24,7 @@ internal static class Program
             using var running = new Mutex(true, @"Local\EncoderByMaximilian-" + sid, out bool first);
             if (!first)
             {
-                MessageBox.Show("Encoder by Maximilian ist bereits geöffnet.", Name);
+                MessageBox.Show($"{Name} ist bereits geöffnet.", Name);
                 return;
             }
             var update = new ReleaseUpdate();

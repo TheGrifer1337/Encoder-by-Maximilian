@@ -44,6 +44,6 @@ if ($LASTEXITCODE -ne 0) { throw 'Der private Schlüssel passt nicht zum eingeba
 
 if ($Publish) {
     gh release create "v$Version" $setup $manifest $signature --repo TheGrifer1337/Encoder-by-Maximilian `
-        --target main --title "Encoder by Maximilian $Version" --generate-notes --latest
+        --target main --title "Ordnern $Version" --generate-notes --latest
     if ($LASTEXITCODE -ne 0) { throw 'GitHub konnte das Release nicht veröffentlichen.' }
 }

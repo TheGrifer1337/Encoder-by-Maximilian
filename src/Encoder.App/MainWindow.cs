@@ -39,7 +39,9 @@ internal sealed class MainWindow : Form
     {
         this.vaultPath = vaultPath;
         Text = Program.Name;
-        Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        Icon = (File.Exists(explorer) ? Icon.ExtractAssociatedIcon(explorer) : null)
+            ?? Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         Font = new Font("Segoe UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(860, 550);
@@ -67,7 +69,7 @@ internal sealed class MainWindow : Form
             {
                 closePending = true;
                 content.Visible = false;
-                status.Text = "Encoder wird nach dem laufenden Vorgang geschlossen.";
+                status.Text = $"{Program.Name} wird nach dem laufenden Vorgang geschlossen.";
                 e.Cancel = true;
                 return;
             }
@@ -630,8 +632,8 @@ internal sealed class MainWindow : Form
     {
         using var picker = new SaveFileDialog
         {
-            Title = "Verschlüsselte Sicherung speichern", Filter = "Encoder-Sicherung (*.encvault)|*.encvault",
-            FileName = $"Encoder-Sicherung-{DateTime.Now:yyyy-MM-dd-HHmm}.encvault",
+            Title = "Verschlüsselte Sicherung speichern", Filter = "Ordnern-Sicherung (*.encvault)|*.encvault",
+            FileName = $"Ordnern-Sicherung-{DateTime.Now:yyyy-MM-dd-HHmm}.encvault",
             OverwritePrompt = false, DefaultExt = "encvault", AddToRecent = false
         };
         if (picker.ShowDialog(this) != DialogResult.OK || vault is null)
@@ -643,7 +645,7 @@ internal sealed class MainWindow : Form
     {
         using var picker = new OpenFileDialog
         {
-            Title = "Encoder-Sicherung öffnen", Filter = "Encoder-Sicherung (*.encvault)|*.encvault",
+            Title = "Encoder-Sicherung öffnen", Filter = "Ordnern-Sicherung (*.encvault)|*.encvault",
             AddToRecent = false
         };
         if (picker.ShowDialog(this) != DialogResult.OK)

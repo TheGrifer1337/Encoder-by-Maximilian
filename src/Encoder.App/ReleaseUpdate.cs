@@ -50,7 +50,7 @@ internal sealed class ReleaseUpdate
 
             using var document = JsonDocument.Parse(manifest);
             JsonElement metadata = document.RootElement;
-            if (metadata.GetProperty("product").GetString() != Program.Name ||
+            if (metadata.GetProperty("product").GetString() != Program.UpdateProduct ||
                 !Version.TryParse(metadata.GetProperty("version").GetString(), out Version? version) ||
                 version.Build < 0 || version.Revision != -1)
                 return "Die Versionsdaten sind ungültig.";
