@@ -1,1 +1,36 @@
-# Encoder-by-Maximilian
+# Encoder by Maximilian
+
+Verschlüsselter Dateitresor für Windows 10 und 11 (64 Bit).
+
+1. Lade `Encoder-by-Maximilian-Setup.exe` aus den GitHub Releases und starte den Installer.
+2. Lege beim ersten Start ein Tresor-Passwort mit mindestens 14 Zeichen fest.
+3. Füge Dateien oder Ordner hinzu. Bilder in JPEG-, PNG-, BMP-, GIF- und TIFF-Formaten kannst du direkt im Tresor ansehen.
+4. Über **Sperren** schließt du den Tresor sofort. Bei einer Windows-Sitzungssperre oder nach fünf Minuten Inaktivität sperrt er sich automatisch.
+
+Der Tresor liegt unter `%LOCALAPPDATA%\Encoder by Maximilian\vault`. Im Explorer sind dort verschlüsselte Dateien mit internen Namen sichtbar. Originale bleiben beim Import an ihrem bisherigen Speicherort. Beim Export entsteht eine unverschlüsselte Kopie. Bewahre das Passwort sicher auf, da es keinen Passwort-Reset gibt.
+
+Über **Sicherung erstellen** kannst du eine verschlüsselte `.encvault`-Datei auf einem anderen Laufwerk speichern. Beim Einrichten eines leeren Tresors steht **Aus Sicherung wiederherstellen** zur Verfügung. Benötigt wird das Passwort, das beim Erstellen der Sicherung galt.
+
+Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt der Programmordner unter `%LOCALAPPDATA%\Programs\Encoder by Maximilian` auf dem Windows-Laufwerk. Im Installer kannst du einen anderen leeren Ordner auswählen. Über **Einstellungen → Apps → Installierte Apps** entfernst du den Programmordner, seine Verknüpfungen und den Deinstallationseintrag. Der separate Tresor bleibt erhalten.
+
+## Updates
+
+Die installierte App prüft beim Start das neueste stabile GitHub Release. Liegt eine neuere gültig signierte Version vor, lädt sie den Installer herunter und startet die stille Installation beim Schließen. Die Prüfung verwendet den eingebauten öffentlichen RSA-Schlüssel und den im signierten Manifest hinterlegten SHA-256-Digest. Der Tresorinhalt und das Passwort werden dabei nicht übertragen. Der Windows-Installer kann unabhängig davon eine SmartScreen-Meldung anzeigen, da die Release-Signatur keine Windows-Authenticode-Signatur ist.
+
+## Build und Veröffentlichung
+
+Benötigt werden das .NET-8-SDK, NSIS 3 und OpenSSL. Setze für jede Version eine höhere dreiteilige Versionsnummer und führe in PowerShell im Projektordner aus:
+
+```powershell
+./scripts/Build-Release.ps1 -Version 1.0.0 -SigningKey <Pfad-zum-privaten-Updateschluessel>
+```
+
+Hänge die drei erzeugten Dateien aus `out/release` gemeinsam an das stabile Release mit dem passenden Tag (z. B. `v1.0.0`). Mit einer auf dein Konto angemeldeten GitHub CLI kann das Skript die Dateien mit `-Publish` direkt veröffentlichen. Halte den privaten Update-Schlüssel außerhalb des privaten oder öffentlichen Repositories und außerhalb der Release-Dateien. Der passende öffentliche Schlüssel liegt in `src/Encoder.App/release-public.pem`.
+
+Tresorprüfungen ausführen:
+
+```powershell
+dotnet run --project tests/Encoder.Checks -c Release
+```
+
+Das Tresorformat verschlüsselt den Index und die Dateiblöcke mit AES-256-GCM. Der Hauptschlüssel wird mit PBKDF2-HMAC-SHA256 aus dem Passwort und einem zufälligen Salt abgeleitet. Pro Datei wird ein eigener Schlüssel abgeleitet.

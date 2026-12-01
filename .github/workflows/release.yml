@@ -1,0 +1,41 @@
+name: Windows-Release erstellen
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Dreiteilige Versionsnummer, zum Beispiel 1.0.1'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: NSIS installieren
+        shell: pwsh
+        run: choco install nsis --yes --no-progress
+      - name: Installer bauen, signieren und veröffentlichen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KEY: ${{ secrets.ENCODER_RELEASE_SIGNING_KEY }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if (!$env:RELEASE_KEY) { throw 'Der Repository-Secret ENCODER_RELEASE_SIGNING_KEY fehlt.' }
+          $keyFile = Join-Path $env:RUNNER_TEMP 'encoder-release-key.pem'
+          try {
+            [IO.File]::WriteAllText($keyFile, $env:RELEASE_KEY)
+            Remove-Item Env:RELEASE_KEY
+            $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+            ./scripts/Build-Release.ps1 -Version $env:RELEASE_VERSION -SigningKey $keyFile -MakeNsis $nsis -Publish
+          } finally {
+            Remove-Item $keyFile -ErrorAction SilentlyContinue
+          }

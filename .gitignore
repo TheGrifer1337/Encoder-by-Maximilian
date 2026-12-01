@@ -1,0 +1,7 @@
+bin/
+obj/
+out/
+*.user
+*.pdb
+*release-key*.pem
+*Updates-Schluessel*.pem

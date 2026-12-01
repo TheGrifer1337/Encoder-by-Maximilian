@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Encoder-by-Maximilian</AssemblyName>
+    <Product>Encoder by Maximilian</Product>
+    <ApplicationIcon>../../installer/safe.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Encoder.Core/Encoder.Core.csproj" />
+    <EmbeddedResource Include="release-public.pem" LogicalName="Encoder.ReleasePublicKey" />
+  </ItemGroup>
+</Project>
