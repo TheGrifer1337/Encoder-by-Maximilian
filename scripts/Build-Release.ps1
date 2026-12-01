@@ -1,13 +1,13 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
-    [Parameter(Mandatory)][string]$SigningKey,
+    [string]$SigningKey,
     [switch]$Publish,
     [string]$MakeNsis = 'makensis'
 )
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$signingKeyPath = (Resolve-Path $SigningKey).Path
+if ($Publish -and !$SigningKey) { throw 'Für die Veröffentlichung wird der private Update-Schlüssel benötigt.' }
 $out = Join-Path (Get-Location).Path 'out'
 $release = Join-Path $out 'release'
 $app = Join-Path $out 'publish'
@@ -28,6 +28,8 @@ $define = if ($env:OS -eq 'Windows_NT') { '/D' } else { '-D' }
     "${define}VERSION=$Version" 'installer/Encoder.nsi'
 if ($LASTEXITCODE -ne 0) { throw 'Installer-Build fehlgeschlagen.' }
 
+if (!$SigningKey) { return }
+$signingKeyPath = (Resolve-Path $SigningKey).Path
 $metadata = [ordered]@{
     product = 'Encoder by Maximilian'
     version = $Version

@@ -1,5 +1,10 @@
 name: Windows-Release erstellen
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+      - '.github/release-assets/v1.0.0/**'
   workflow_dispatch:
     inputs:
       version:
@@ -10,32 +15,82 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: encoder-release
+  cancel-in-progress: false
+
 jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Erstes Release oder Signatur vorbereiten
+        if: github.event_name == 'push'
+        id: initial
+        shell: pwsh
+        run: |
+          gh release view v1.0.0 --json tagName 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            $assets = '.github/release-assets/v1.0.0'
+            if (Test-Path "$assets/encoder-update.sig") {
+              gh release download v1.0.0 --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
+              if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
+              openssl dgst -sha256 -verify src/Encoder.App/release-public.pem -signature "$assets/encoder-update.sig" "$assets/encoder-update.json"
+              if ($LASTEXITCODE -ne 0) { throw 'Die Update-Signatur ist ungültig.' }
+              $manifest = Get-Content "$assets/encoder-update.json" -Raw | ConvertFrom-Json
+              $setup = Join-Path $env:RUNNER_TEMP 'Encoder-by-Maximilian-Setup.exe'
+              if ($manifest.version -ne '1.0.0' -or $manifest.product -ne 'Encoder by Maximilian' -or
+                  $manifest.bytes -ne (Get-Item $setup).Length -or $manifest.sha256 -ne (Get-FileHash $setup).Hash) {
+                throw 'Signierte Metadaten passen nicht zur veröffentlichten EXE.'
+              }
+              $names = gh release view v1.0.0 --json assets --jq '.assets[].name'
+              if ($LASTEXITCODE -ne 0) { throw 'Release-Dateien konnten nicht gelesen werden.' }
+              foreach ($name in 'encoder-update.json','encoder-update.sig') {
+                if ($name -notin $names) {
+                  gh release upload v1.0.0 "$assets/$name"
+                  if ($LASTEXITCODE -ne 0) { throw 'Signaturdatei konnte nicht veröffentlicht werden.' }
+                }
+              }
+            }
+          } else {
+            'build=true' >> $env:GITHUB_OUTPUT
+          }
       - uses: actions/setup-dotnet@v4
+        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         with:
           dotnet-version: '8.0.x'
       - name: NSIS installieren
+        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         shell: pwsh
         run: choco install nsis --yes --no-progress
-      - name: Installer bauen, signieren und veröffentlichen
+      - name: Installer bauen und unter Windows prüfen
+        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version || '1.0.0' }}
           RELEASE_KEY: ${{ secrets.ENCODER_RELEASE_SIGNING_KEY }}
-          RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          if (!$env:RELEASE_KEY) { throw 'Der Repository-Secret ENCODER_RELEASE_SIGNING_KEY fehlt.' }
+          $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
+          $parameters = @{ Version = $env:RELEASE_VERSION; MakeNsis = $nsis }
           $keyFile = Join-Path $env:RUNNER_TEMP 'encoder-release-key.pem'
           try {
-            [IO.File]::WriteAllText($keyFile, $env:RELEASE_KEY)
-            Remove-Item Env:RELEASE_KEY
-            $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
-            ./scripts/Build-Release.ps1 -Version $env:RELEASE_VERSION -SigningKey $keyFile -MakeNsis $nsis -Publish
+            if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and !$env:RELEASE_KEY) {
+              throw 'Der Repository-Secret ENCODER_RELEASE_SIGNING_KEY fehlt.'
+            }
+            if ($env:RELEASE_KEY) {
+              [IO.File]::WriteAllText($keyFile, $env:RELEASE_KEY)
+              Remove-Item Env:RELEASE_KEY
+              $parameters.SigningKey = $keyFile
+            }
+            ./scripts/Build-Release.ps1 @parameters
+            ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe
+            $files = (Get-ChildItem out/release -File).FullName
+            gh release create "v$env:RELEASE_VERSION" @files --target $env:GITHUB_SHA --latest `
+              --title "Encoder by Maximilian $env:RELEASE_VERSION" --generate-notes
+            if ($LASTEXITCODE -ne 0) { throw 'GitHub konnte das Release nicht veröffentlichen.' }
           } finally {
             Remove-Item $keyFile -ErrorAction SilentlyContinue
           }
