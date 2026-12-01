@@ -89,7 +89,10 @@ jobs:
             }
             ./scripts/Build-Release.ps1 @parameters
             ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe
-            $files = (Get-ChildItem out/release -File).FullName
+            $files = @('out/release/Encoder-by-Maximilian-Setup.exe')
+            if ($parameters.SigningKey) {
+              $files += 'out/release/encoder-update.json', 'out/release/encoder-update.sig'
+            }
             gh release create "v$env:RELEASE_VERSION" @files --target $env:GITHUB_SHA --latest `
               --title "Encoder by Maximilian $env:RELEASE_VERSION" --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'GitHub konnte das Release nicht veröffentlichen.' }
