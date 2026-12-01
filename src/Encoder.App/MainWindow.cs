@@ -16,6 +16,9 @@ internal sealed class MainWindow : Form
     private readonly CancellationTokenSource closing = new();
     private readonly System.Windows.Forms.Timer autoLock = new() { Interval = 5000 };
     private readonly string vaultPath;
+    private readonly ReleaseUpdate updates;
+    private readonly Button updateButton;
+    private readonly Label updateStatus;
     private readonly Dictionary<Guid, (Form Window, string EntryPath)> viewers = [];
     private TreeView? tree;
     private Label? details;
@@ -30,6 +33,7 @@ internal sealed class MainWindow : Form
     private Button? up;
     private Vault? vault;
     private bool busy;
+    private bool checkingUpdates;
     private bool lockPending;
     private bool closePending;
     private long lastActivity;
@@ -38,6 +42,7 @@ internal sealed class MainWindow : Form
     public MainWindow(ReleaseUpdate updates, string vaultPath)
     {
         this.vaultPath = vaultPath;
+        this.updates = updates;
         Text = Program.Name;
         string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
         Icon = (File.Exists(explorer) ? Icon.ExtractAssociatedIcon(explorer) : null)
@@ -54,14 +59,32 @@ internal sealed class MainWindow : Form
         var logo = new PictureBox { Dock = DockStyle.Left, Width = 62, SizeMode = PictureBoxSizeMode.CenterImage };
         if (Icon is not null)
             logo.Image = new Icon(Icon, new Size(48, 48)).ToBitmap();
+        var updateArea = new Panel { Dock = DockStyle.Right, Width = 365 };
+        updateButton = Button("Nach Updates suchen", async (_, _) =>
+        {
+            if (updates.IsReady)
+                Close();
+            else
+                await CheckForUpdates();
+        }, primary: true);
+        updateButton.AutoSize = false;
+        updateButton.Dock = DockStyle.Top;
+        updateStatus = new Label
+        {
+            Name = "UpdateStatus", Dock = DockStyle.Fill, ForeColor = Muted, TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true, Text = $"Version {Program.Version.ToString(3)}"
+        };
+        updateArea.Controls.Add(updateStatus);
+        updateArea.Controls.Add(updateButton);
         header.Controls.Add(LabelText(Program.Name, 22, FontStyle.Bold, DockStyle.Top, 42));
         header.Controls.Add(logo);
+        header.Controls.Add(updateArea);
         status.ForeColor = Muted;
         Controls.Add(content);
         Controls.Add(status);
         Controls.Add(header);
         ShowLocked();
-        Shown += async (_, _) => status.Text = await updates.Check(closing.Token);
+        Shown += async (_, _) => await CheckForUpdates();
         FormClosing += (_, e) =>
         {
             CloseMedia();
@@ -91,6 +114,36 @@ internal sealed class MainWindow : Form
         };
         autoLock.Start();
         SystemEvents.SessionSwitch += SessionSwitch;
+    }
+
+    private async Task CheckForUpdates()
+    {
+        if (checkingUpdates || updates.IsReady)
+            return;
+
+        checkingUpdates = true;
+        updateButton.Enabled = false;
+        updateStatus.Text = "Updates werden geprüft …";
+        var progress = new Progress<Version>(version =>
+        {
+            if (checkingUpdates && !Disposing && !IsDisposed && !updates.IsReady)
+                updateStatus.Text = $"Version {version} wird heruntergeladen …";
+        });
+        try
+        {
+            string result = await updates.Check(closing.Token, progress);
+            if (!Disposing && !IsDisposed)
+            {
+                updateStatus.Text = result;
+                updateButton.Text = updates.IsReady ? "Jetzt aktualisieren" : "Nach Updates suchen";
+            }
+        }
+        finally
+        {
+            checkingUpdates = false;
+            if (!Disposing && !IsDisposed)
+                updateButton.Enabled = true;
+        }
     }
 
     private void SessionSwitch(object sender, SessionSwitchEventArgs e)

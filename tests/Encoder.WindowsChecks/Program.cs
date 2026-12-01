@@ -46,7 +46,16 @@ internal static class WindowsChecks
                 {
                     try
                     {
+                        var updateStatus = ControlsIn(window).OfType<Label>().Single(label => label.Name == "UpdateStatus");
+                        var updateButton = FindButton(window, "Nach Updates suchen");
+                        Check(updateButton.Visible && updateButton.Enabled, "Update-Knopf ist bei gesperrtem Tresor verfügbar.");
+                        updateStatus.Text = "";
+                        updateButton.PerformClick();
+                        Check(updateStatus.Text == "Updates sind nach der Installation verfügbar.",
+                            "Ein Klick auf den Update-Knopf startet die Prüfung.");
+
                         await Unlock(window);
+                        Check(updateButton.Visible, "Update-Knopf bleibt nach dem Entsperren sichtbar.");
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
                         Check(List(window).Items.Count == 6, "Ordner zeigt Bilder und alle Videos an.");

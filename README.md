@@ -15,7 +15,7 @@ Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt
 
 ## Updates
 
-Die installierte App prüft beim Start das neueste stabile GitHub Release. Liegt eine neuere gültig signierte Version vor, lädt sie den Installer herunter und startet die stille Installation beim Schließen. Die Prüfung verwendet den eingebauten öffentlichen RSA-Schlüssel und den im signierten Manifest hinterlegten SHA-256-Digest. Der Tresorinhalt und das Passwort werden dabei nicht übertragen. Der Windows-Installer kann unabhängig davon eine SmartScreen-Meldung anzeigen, da die Release-Signatur keine Windows-Authenticode-Signatur ist.
+Die installierte App prüft beim Start das neueste stabile GitHub Release. Über **Nach Updates suchen** kannst du die Prüfung jederzeit erneut starten. Sobald eine neuere gültig signierte Version heruntergeladen und zur Installation bereit ist, schließt **Jetzt aktualisieren** die App und startet den Installer. Die Installation startet auch beim normalen Schließen. Die Prüfung verwendet den eingebauten öffentlichen RSA-Schlüssel und den im signierten Manifest hinterlegten SHA-256-Digest. Der Tresorinhalt und das Passwort werden dabei nicht übertragen. Der Windows-Installer kann unabhängig davon eine SmartScreen-Meldung anzeigen, da die Release-Signatur keine Windows-Authenticode-Signatur ist.
 
 ## Build und Veröffentlichung
 

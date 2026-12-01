@@ -21,16 +21,17 @@ internal sealed class ReleaseUpdate
     private string? pending;
     private byte[]? pendingHash;
 
-    public async Task<string> Check(CancellationToken cancellation)
-    {
-        using RegistryKey? registration = Registry.CurrentUser.OpenSubKey(RegistryKey);
-        if (registration is null || registration.GetValue("InstallLocation") is not string install ||
-            !string.Equals(Path.GetDirectoryName(Environment.ProcessPath), install, StringComparison.OrdinalIgnoreCase))
-            return "Updates sind nach der Installation verfügbar.";
+    public bool IsReady => pending is not null;
 
+    public async Task<string> Check(CancellationToken cancellation, IProgress<Version> progress)
+    {
         string? download = null;
         try
         {
+            using RegistryKey? registration = Registry.CurrentUser.OpenSubKey(RegistryKey);
+            if (registration is null || registration.GetValue("InstallLocation") is not string install ||
+                !string.Equals(Path.GetDirectoryName(Environment.ProcessPath), install, StringComparison.OrdinalIgnoreCase))
+                return "Updates sind nach der Installation verfügbar.";
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             timeout.CancelAfter(TimeSpan.FromMinutes(8));
             cancellation = timeout.Token;
@@ -56,13 +57,14 @@ internal sealed class ReleaseUpdate
                 return "Die Versionsdaten sind ungültig.";
 
             if (version <= new Version(Program.Version.Major, Program.Version.Minor, Program.Version.Build))
-                return "Du nutzt die aktuelle Version.";
+                return $"Version {Program.Version.ToString(3)} ist aktuell.";
 
             byte[] expected = Convert.FromHexString(metadata.GetProperty("sha256").GetString()!);
             long length = metadata.GetProperty("bytes").GetInt64();
             if (expected.Length != 32 || length is < 1024 or > 280_000_000)
                 return "Die Update-Dateiangaben sind ungültig.";
 
+            progress.Report(version);
             download = Path.Combine(cache, "Encoder-" + Guid.NewGuid().ToString("N") + ".exe");
             using (var response = await Http.GetAsync(Release + Installer, HttpCompletionOption.ResponseHeadersRead, cancellation))
             {
@@ -85,10 +87,11 @@ internal sealed class ReleaseUpdate
                     return "Die Update-Datei weicht von der signierten Version ab.";
                 output.Flush(true);
             }
+            cancellation.ThrowIfCancellationRequested();
             pendingHash = expected;
             pending = download;
             download = null;
-            return $"Version {version} wird beim Schließen automatisch installiert.";
+            return $"Version {version} ist zur Installation bereit.";
         }
         catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {
@@ -116,7 +119,7 @@ internal sealed class ReleaseUpdate
             using var installer = File.OpenRead(pending);
             return CryptographicOperations.FixedTimeEquals(SHA256.HashData(installer), pendingHash) ? pending : null;
         }
-        catch (IOException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
     }
 
     private static async Task<byte[]> ReadLimited(string name, int maximum, CancellationToken cancellation)
