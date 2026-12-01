@@ -58,6 +58,7 @@ jobs:
           } else {
             'build=true' >> $env:GITHUB_OUTPUT
           }
+          exit 0
       - uses: actions/setup-dotnet@v4
         if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         with:
