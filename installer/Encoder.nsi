@@ -1,8 +1,8 @@
-Target amd64-unicode
 Unicode True
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "x64.nsh"
 
 !ifndef APP_EXE
     !error "Define APP_EXE with the published application path."
@@ -47,6 +47,11 @@ Var Installed
 Var Guard
 
 Function .onInit
+    ${IfNot} ${RunningX64}
+        MessageBox MB_ICONSTOP "Encoder by Maximilian benötigt Windows mit 64 Bit." /SD IDOK
+        SetErrorLevel 1
+        Quit
+    ${EndIf}
     SetRegView 64
     ReadRegStr $Installed HKCU "${KEY}" "InstallLocation"
     ${GetParameters} $R0
