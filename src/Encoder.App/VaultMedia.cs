@@ -241,7 +241,7 @@ internal sealed class VaultMedia : UserControl
         string json = JsonSerializer.Serialize(entries.Select(e => new
         {
             Name = e.Path[(e.Path.LastIndexOf('/') + 1)..],
-            Kind = e.Blob is null ? "Ordner" : VaultImages.Supports(e) ? "Bild" : VideoType(e) is null ? "Datei" : "Video"
+            Kind = e.Blob is null ? "Ordner" : VaultImages.Supports(e) ? "Bild" : VideoType(e) is not null ? "Video" : PdfWindow.Supports(e) ? "PDF" : "Datei"
         }));
         return GalleryPage.Replace("/*SIZE*/", size.ToString(System.Globalization.CultureInfo.InvariantCulture))
             .Replace("/*ENTRIES*/", json);
@@ -362,22 +362,108 @@ internal sealed class VaultMedia : UserControl
     private const string PlayerPage = """
         <!doctype html><html lang="de"><meta charset="utf-8">
         <style>
-        html,body{height:100%;margin:0;background:#101726;color:white;font:16px "Segoe UI",sans-serif}
-        body{position:relative;overflow:hidden}
-        video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;object-position:center}
+        html,body{height:100%;margin:0;background:#101726;color:white;font:14px "Segoe UI",sans-serif}
+        body{display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden}
+        #stage{position:relative;overflow:hidden;touch-action:none}
+        #stage.zoomed{cursor:grab} #stage.dragging{cursor:grabbing}
+        video{position:absolute;left:50%;top:50%;width:100%;height:100%;object-fit:contain;pointer-events:none}
         video[hidden]{display:none}
         #error{position:absolute;inset:0;margin:0;padding:20px;align-content:center;text-align:center}
-        #fullscreen{position:absolute;top:12px;right:12px;z-index:1;padding:8px 12px;color:white;
-                    background:#172439;border:1px solid #6b819d;border-radius:6px;cursor:pointer;font:inherit}
-        #fullscreen:focus-visible{outline:2px solid #77cdff}
+        #fullscreen{position:absolute;top:10px;right:10px;z-index:1}
+        #controls{padding:7px;display:flex;flex-wrap:wrap;align-items:center;gap:7px;background:#1b283c}
+        button{padding:5px 8px;color:white;background:#172439;border:1px solid #6b819d;border-radius:6px;cursor:pointer;font:inherit}
+        button:focus-visible,input:focus-visible{outline:2px solid #77cdff}
+        button:disabled,input:disabled{opacity:.55}
+        #seek{flex:1 1 95px;min-width:55px} #volume{width:63px} #zoom{width:86px}
+        label{display:flex;align-items:center;gap:3px;white-space:nowrap} #time{white-space:nowrap}
         </style>
-        <button id="fullscreen" type="button" aria-pressed="false">Vollbild</button>
-        <video controls playsinline preload="auto" controlslist="nodownload nofullscreen" disablepictureinpicture disableremoteplayback></video>
-        <p id="error" hidden>Dieses Video konnte nicht abgespielt werden. Das Format oder der Codec wird von Windows möglicherweise nicht unterstützt.</p>
+        <div id="stage">
+          <button id="fullscreen" type="button" aria-pressed="false">Vollbild</button>
+          <video playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>
+          <p id="error" hidden>Dieses Video konnte nicht abgespielt werden. Prüfe, ob Windows den Codec unterstützt.</p>
+        </div>
+        <div id="controls">
+          <button id="play" type="button" disabled>Abspielen</button>
+          <input id="seek" type="range" min="0" max="0" step="0.05" value="0" aria-label="Wiedergabeposition" disabled>
+          <span id="time">0:00 / 0:00</span>
+          <label>Lautstärke <input id="volume" type="range" min="0" max="1" step="0.05" value="1"></label>
+          <label><input id="loop" type="checkbox"> Dauerschleife</label>
+          <button id="rotate" type="button" disabled>90° drehen</button>
+          <label>Zoom <input id="zoom" type="range" min="100" max="400" step="25" value="100" disabled><output id="zoomValue">100 %</output></label>
+          <button id="reset" type="button">Einpassen</button>
+        </div>
         <script>
+        const byId=id=>document.getElementById(id);
         const video=document.querySelector('video');
-        const fullscreen=document.getElementById('fullscreen');
+        const stage=byId('stage'), fullscreen=byId('fullscreen'), play=byId('play');
+        const seek=byId('seek'), zoom=byId('zoom'), rotate=byId('rotate');
         const host=window.chrome.webview;
+        let angle=0, x=0, y=0, drag=null;
+        const clamp=(n,limit)=>Math.max(-limit,Math.min(limit,n));
+
+        function layout(){
+          if(!video.videoWidth || !stage.clientWidth || !stage.clientHeight) return;
+          const turned=angle%180!==0;
+          const width=turned?video.videoHeight:video.videoWidth;
+          const height=turned?video.videoWidth:video.videoHeight;
+          const fit=Math.min(stage.clientWidth/width,stage.clientHeight/height);
+          const factor=Number(zoom.value)/100;
+          x=clamp(x,Math.max(0,(width*fit*factor-stage.clientWidth)/2));
+          y=clamp(y,Math.max(0,(height*fit*factor-stage.clientHeight)/2));
+          video.style.width=video.videoWidth*fit+'px';
+          video.style.height=video.videoHeight*fit+'px';
+          video.style.transform='translate(-50%,-50%) translate('+x+'px,'+y+'px) rotate('+angle+'deg) scale('+factor+')';
+          video.dataset.rotation=String(angle);
+          byId('zoomValue').value=zoom.value+' %';
+          stage.classList.toggle('zoomed',factor>1);
+        }
+
+        function stamp(seconds){
+          if(!Number.isFinite(seconds)) return '0:00';
+          const value=Math.floor(seconds);
+          const minutes=Math.floor(value/60);
+          return minutes+':'+String(value%60).padStart(2,'0');
+        }
+        function syncTime(){
+          seek.value=video.currentTime;
+          byId('time').textContent=stamp(video.currentTime)+' / '+stamp(video.duration);
+        }
+        function syncPlay(){play.textContent=video.paused?'Abspielen':'Pause'}
+        function togglePlay(){
+          if(video.paused) video.play().catch(syncPlay);
+          else video.pause();
+        }
+
+        new ResizeObserver(layout).observe(stage);
+        video.addEventListener('loadedmetadata',()=>{
+          play.disabled=zoom.disabled=rotate.disabled=false;
+          if(Number.isFinite(video.duration)){seek.max=video.duration;seek.disabled=false}
+          syncTime();
+          layout();
+        });
+        video.addEventListener('timeupdate',syncTime);
+        video.addEventListener('play',syncPlay);
+        video.addEventListener('pause',syncPlay);
+        video.addEventListener('ended',syncPlay);
+        play.addEventListener('click',togglePlay);
+        seek.addEventListener('input',()=>video.currentTime=Number(seek.value));
+        byId('volume').addEventListener('input',event=>video.volume=Number(event.target.value));
+        byId('loop').addEventListener('change',event=>video.loop=event.target.checked);
+        zoom.addEventListener('input',layout);
+        rotate.addEventListener('click',()=>{angle=(angle+90)%360;x=y=0;layout()});
+        byId('reset').addEventListener('click',()=>{zoom.value=100;x=y=0;layout()});
+        stage.addEventListener('pointerdown',event=>{
+          if(event.target===fullscreen || Number(zoom.value)===100 || event.button!==0) return;
+          drag={id:event.pointerId,x:event.clientX-x,y:event.clientY-y};
+          stage.setPointerCapture(event.pointerId);
+          stage.classList.add('dragging');
+        });
+        stage.addEventListener('pointermove',event=>{
+          if(!drag || event.pointerId!==drag.id) return;
+          x=event.clientX-drag.x; y=event.clientY-drag.y; layout();
+        });
+        stage.addEventListener('lostpointercapture',()=>{drag=null;stage.classList.remove('dragging')});
+
         fullscreen.addEventListener('click',()=>host.postMessage('fullscreen:toggle'));
         host.addEventListener('message',event=>{
           if(event.data==='fullscreen:on' || event.data==='fullscreen:off'){
@@ -393,10 +479,15 @@ internal sealed class VaultMedia : UserControl
             host.postMessage('fullscreen:toggle');
           } else if(event.key==='Escape'){
             host.postMessage('fullscreen:exit');
+          } else if(event.code==='Space' && !event.target.matches('button,input') && !play.disabled){
+            event.preventDefault();
+            togglePlay();
           }
         });
         video.addEventListener('error',()=>{
-          video.hidden=true; document.getElementById('error').hidden=false;
+          video.hidden=true;
+          byId('error').hidden=false;
+          play.disabled=zoom.disabled=rotate.disabled=seek.disabled=true;
         });
         video.src='/video/0';
         </script></html>

@@ -120,6 +120,42 @@ public sealed class Vault : IDisposable
         }
     }
 
+    public string Relocate(VaultEntry entry, string folder, string name)
+    {
+        if (!entries.Contains(entry))
+            throw new IOException("Der ausgewählte Eintrag ist nicht mehr vorhanden.");
+        if (!ValidName(name))
+            throw new IOException("Der neue Name ist ungültig.");
+
+        if (folder.Length != 0)
+        {
+            VaultEntry? target = entries.Find(item =>
+                item.Blob is null && item.Path.Equals(folder, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+                throw new IOException("Der Zielordner ist nicht mehr vorhanden.");
+            folder = target.Path;
+        }
+        if (entry.Blob is null && (folder.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
+            folder.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Ein Ordner kann nicht in sich selbst verschoben werden.");
+
+        string destination = folder.Length == 0 ? name : folder + "/" + name;
+        if (destination == entry.Path)
+            return destination;
+
+        var moved = Descendants(entry).ToHashSet();
+        if (entries.Any(item => !moved.Contains(item) &&
+            item.Path.Equals(destination, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("Im Zielordner gibt es bereits einen Eintrag mit diesem Namen.");
+
+        var next = entries.Select(item => moved.Contains(item)
+            ? item with { Path = destination + item.Path[entry.Path.Length..] }
+            : item).ToList();
+        Validate(next);
+        SaveCatalog(next);
+        return destination;
+    }
+
     public void Remove(VaultEntry entry)
     {
         var removed = Descendants(entry).ToHashSet();

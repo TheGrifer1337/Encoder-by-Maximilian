@@ -24,6 +24,7 @@ internal sealed class MainWindow : Form
     private Label? details;
     private PictureBox? picture;
     private ListView? folderContents;
+    private TextBox? searchBox;
     private Control? mediaPanel;
     private VaultMedia? gallery;
     private ComboBox? mediaSize;
@@ -37,7 +38,7 @@ internal sealed class MainWindow : Form
     private bool lockPending;
     private bool closePending;
     private long lastActivity;
-    private Form? passwordDialog;
+    private Form? modalDialog;
 
     public MainWindow(ReleaseUpdate updates, string vaultPath)
     {
@@ -235,6 +236,7 @@ internal sealed class MainWindow : Form
         }));
         toolbar.Controls.Add(Button("Öffnen", (_, _) => OpenEntry(SelectedEntry())));
         toolbar.Controls.Add(Button("Exportieren", async (_, _) => await Export()));
+        toolbar.Controls.Add(Button("Umbenennen / Verschieben", async (_, _) => await RelocateEntry()));
         toolbar.Controls.Add(Button("Entfernen", async (_, _) => await RemoveEntry()));
         toolbar.Controls.Add(Button("Sicherung erstellen", async (_, _) => await Backup()));
         toolbar.Controls.Add(Button("Sperren", (_, _) => Lock()));
@@ -295,7 +297,22 @@ internal sealed class MainWindow : Form
         location.Controls.Add(mediaSizeLabel);
         location.Controls.Add(mediaSize);
         location.Controls.Add(up);
+        searchBox = new TextBox
+        {
+            Name = "VaultSearch", Dock = DockStyle.Top, PlaceholderText = "Tresor durchsuchen …",
+            AccessibleName = "Tresor durchsuchen", MaxLength = 255
+        };
+        searchBox.TextChanged += (_, _) => ShowSelection();
+        searchBox.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                searchBox.Clear();
+                e.SuppressKeyPress = true;
+            }
+        };
         split.Panel1.Controls.Add(tree);
+        split.Panel1.Controls.Add(searchBox);
         mediaPanel = split.Panel2;
         split.Panel2.Controls.Add(folderContents);
         split.Panel2.Controls.Add(picture);
@@ -303,7 +320,13 @@ internal sealed class MainWindow : Form
         content.Controls.Add(split);
         content.Controls.Add(toolbar);
 
-        tree.AfterSelect += (_, _) => ShowSelection();
+        tree.AfterSelect += (_, e) =>
+        {
+            if (e.Action is TreeViewAction.ByKeyboard or TreeViewAction.ByMouse && searchBox.TextLength != 0)
+                searchBox.Clear();
+            else
+                ShowSelection();
+        };
         tree.NodeMouseDoubleClick += (_, e) =>
         {
             if (e.Node?.Tag is VaultEntry { Blob: not null } image)
@@ -341,6 +364,7 @@ internal sealed class MainWindow : Form
         tree = null;
         picture = null;
         folderContents = null;
+        searchBox = null;
         mediaPanel = null;
         mediaSize = null;
         mediaSizeLabel = null;
@@ -355,15 +379,17 @@ internal sealed class MainWindow : Form
             return gallerySelection;
         if (folderContents is { Visible: true } list && list.SelectedItems.Count != 0)
             return list.SelectedItems[0].Tag as VaultEntry;
-        return tree?.SelectedNode?.Tag as VaultEntry;
+        return SearchTerm.Length == 0 ? tree?.SelectedNode?.Tag as VaultEntry : null;
     }
 
-    private void RefreshTree()
+    private string SearchTerm => searchBox?.Text.Trim() ?? "";
+
+    private void RefreshTree(string? focusPath = null)
     {
         if (tree is null || vault is null || lockPending || closePending)
             return;
 
-        string selectedPath = tree.SelectedNode?.Name ?? "";
+        string selectedPath = focusPath ?? tree.SelectedNode?.Name ?? "";
         var root = new TreeNode("Tresor") { Name = "" };
         var nodes = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase) { [""] = root };
         tree.BeginUpdate();
@@ -402,7 +428,17 @@ internal sealed class MainWindow : Form
         lastActivity = Environment.TickCount64;
         CloseGallery();
         ClearImage();
-        up!.Enabled = node.Parent is not null;
+        string query = SearchTerm;
+        up!.Enabled = node.Parent is not null || query.Length != 0;
+        if (query.Length != 0)
+        {
+            picture!.Visible = mediaSize!.Visible = mediaSizeLabel!.Visible = false;
+            folderContents!.Visible = true;
+            AddRows(vault.Entries.Where(item => item.Path.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(item => item.Path, StringComparer.CurrentCultureIgnoreCase), showPath: true);
+            details!.Text = $"Suchergebnisse ({folderContents.Items.Count})";
+            return;
+        }
         bool isDirectory = node.Tag is not VaultEntry { Blob: not null };
         mediaSize!.Visible = isDirectory;
         mediaSizeLabel!.Visible = isDirectory;
@@ -442,22 +478,7 @@ internal sealed class MainWindow : Form
                 mediaPanel.Controls.SetChildIndex(view, 1);
                 return;
             }
-            folderContents.BeginUpdate();
-            try
-            {
-                folderContents.Items.Clear();
-                foreach (TreeNode child in node.Nodes)
-                {
-                    if (child.Tag is not VaultEntry item)
-                        continue;
-                    bool isFolder = item.Blob is null;
-                    string kind = isFolder ? "Ordner" : VaultImages.Supports(item) ? "Bild" :
-                        VaultMedia.VideoType(item) is not null ? "Video" : "Datei";
-                    string size = isFolder ? "" : $"{item.Length:N0} B";
-                    folderContents.Items.Add(new ListViewItem([child.Text, kind, size]) { Tag = item });
-                }
-            }
-            finally { folderContents.EndUpdate(); }
+            AddRows(node.Nodes.Cast<TreeNode>().Select(child => child.Tag).OfType<VaultEntry>(), showPath: false);
             return;
         }
 
@@ -471,8 +492,32 @@ internal sealed class MainWindow : Form
         catch (Exception ex) when (VaultImages.IsReadError(ex)) { details.Text = ex.Message; }
     }
 
+    private void AddRows(IEnumerable<VaultEntry> entries, bool showPath)
+    {
+        var list = folderContents!;
+        list.BeginUpdate();
+        try
+        {
+            list.Items.Clear();
+            foreach (VaultEntry item in entries)
+            {
+                string kind = item.Blob is null ? "Ordner" : VaultImages.Supports(item) ? "Bild" :
+                    VaultMedia.VideoType(item) is not null ? "Video" : PdfWindow.Supports(item) ? "PDF" : "Datei";
+                string size = item.Blob is null ? "" : $"{item.Length:N0} B";
+                string name = showPath ? item.Path : item.Path[(item.Path.LastIndexOf('/') + 1)..];
+                list.Items.Add(new ListViewItem([name, kind, size]) { Tag = item });
+            }
+        }
+        finally { list.EndUpdate(); }
+    }
+
     private void OpenParent()
     {
+        if (SearchTerm.Length != 0)
+        {
+            searchBox!.Clear();
+            return;
+        }
         if (tree?.SelectedNode?.Parent is TreeNode parent)
         {
             tree.SelectedNode = parent;
@@ -490,6 +535,7 @@ internal sealed class MainWindow : Form
         {
             if (tree!.Nodes.Find(entry.Path, true).FirstOrDefault() is TreeNode folder)
             {
+                searchBox?.Clear();
                 tree.SelectedNode = folder;
                 folder.Expand();
                 ((Control?)gallery ?? folderContents)?.Focus();
@@ -498,7 +544,8 @@ internal sealed class MainWindow : Form
         }
 
         bool video = VaultMedia.VideoType(entry) is not null;
-        if (!video && !VaultImages.Supports(entry))
+        bool pdf = PdfWindow.Supports(entry);
+        if (!video && !pdf && !VaultImages.Supports(entry))
         {
             status.Text = "Für diesen Dateityp gibt es keine Ansicht im Tresor.";
             return;
@@ -514,6 +561,7 @@ internal sealed class MainWindow : Form
         {
             Form window = video
                 ? new VideoWindow(vault, entry)
+                : pdf ? new PdfWindow(vault, entry)
                 : new ImageWindow(entry.Path, VaultImages.Load(vault, entry));
             viewers.Add(id, (window, entry.Path));
             window.FormClosed += (_, _) => viewers.Remove(id);
@@ -563,7 +611,7 @@ internal sealed class MainWindow : Form
 
     private void Lock()
     {
-        passwordDialog?.Close();
+        modalDialog?.Close();
         CloseMedia();
         if (busy)
         {
@@ -659,6 +707,37 @@ internal sealed class MainWindow : Form
             "Unverschlüsselte Kopie exportiert. Sie ist im Explorer sichtbar.");
     }
 
+    private async Task RelocateEntry()
+    {
+        if (vault is null || SelectedEntry() is not VaultEntry entry)
+        {
+            ShowError("Wähle eine Datei oder einen Ordner aus.");
+            return;
+        }
+
+        using var dialog = new RelocateDialog(entry, vault.Entries);
+        modalDialog = dialog;
+        DialogResult result;
+        try { result = dialog.ShowDialog(this); }
+        finally { modalDialog = null; }
+        if (result != DialogResult.OK || vault is null)
+            return;
+
+        string targetFolder = dialog.FolderPath;
+        string targetName = dialog.EntryName;
+        await Run(async () =>
+        {
+            string target = await Task.Run(() => vault!.Relocate(entry, targetFolder, targetName));
+            foreach (var viewer in viewers.Values.ToArray())
+                if (viewer.EntryPath.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
+                    viewer.EntryPath.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
+                    viewer.Window.Close();
+            searchBox!.Clear();
+            int slash = target.LastIndexOf('/');
+            RefreshTree(slash < 0 ? "" : target[..slash]);
+        }, "Eintrag gespeichert.");
+    }
+
     private async Task RemoveEntry()
     {
         if (SelectedEntry() is not VaultEntry entry)
@@ -716,9 +795,9 @@ internal sealed class MainWindow : Form
         dialog.Controls.Add(password);
         dialog.Controls.Add(confirm);
         dialog.AcceptButton = confirm;
-        passwordDialog = dialog;
+        modalDialog = dialog;
         DialogResult result = dialog.ShowDialog(this);
-        passwordDialog = null;
+        modalDialog = null;
         string secret = password.Text;
         password.Clear();
         if (result != DialogResult.OK)

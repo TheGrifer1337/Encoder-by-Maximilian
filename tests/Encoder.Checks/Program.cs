@@ -66,6 +66,25 @@ try
         Throws<CryptographicException>(() => vault.Export(file, target));
         Check(!File.Exists(target) && !Directory.EnumerateFiles(scratch, "*.part").Any(), "Manipulationsschutz");
     }
+    using (Vault vault = Vault.Open(vaultPath, Password))
+    {
+        VaultEntry original = vault.Entries.Single(entry => entry.Path == "Urlaubsfoto.png");
+        vault.Add([source]);
+        VaultEntry folder = vault.Entries.Single(entry => entry.Path == "Geschützte Fotos");
+        Throws<IOException>(() => vault.Relocate(folder, "Geschützte Fotos/Leerer Ordner", "Verschoben"));
+        Throws<IOException>(() => vault.Relocate(original, folder.Path, "Urlaubsfoto.png"));
+        Check(vault.Relocate(original, folder.Path, "Umbenannt.png") == "Geschützte Fotos/Umbenannt.png",
+            "Datei umbenennen und verschieben");
+        Check(vault.Relocate(folder, "", "Album") == "Album", "Ordner umbenennen");
+        Check(vault.Entries.Any(entry => entry.Path == "Album/Leerer Ordner"), "Unterordner übernehmen den neuen Pfad");
+    }
+    using (Vault vault = Vault.Open(vaultPath, Password))
+    {
+        var file = vault.Entries.Single(entry => entry.Path == "Album/Umbenannt.png");
+        using var contents = new MemoryStream();
+        vault.ReadFile(file, contents);
+        Check(contents.ToArray().SequenceEqual(data), "Verschobene Datei ist nach Neustart vollständig lesbar");
+    }
     Console.WriteLine("Alle Tresorprüfungen erfolgreich.");
 }
 finally { Directory.Delete(scratch, true); }

@@ -13,6 +13,13 @@ Beim Update von Encoder by Maximilian übernimmt Ordnern den vorhandenen Tresor.
 
 Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt der Programmordner unter `%LOCALAPPDATA%\Programs\Ordnern` auf dem Windows-Laufwerk. Im Installer kannst du einen anderen leeren Ordner auswählen. Über **Einstellungen → Apps → Installierte Apps** entfernst du den Programmordner, seine Verknüpfungen und den Deinstallationseintrag. Der separate Tresor bleibt erhalten.
 
+## Dateien und Medien
+
+- **Tresor durchsuchen** findet Dateien und Ordner über ihren Namen oder Pfad.
+- **Umbenennen / Verschieben** ändert den Namen oder Zielordner eines ausgewählten Eintrags.
+- PDFs öffnen sich im Tresorfenster mit Seitenwechsel. Bilder lassen sich mit **+**, **−** und **Einpassen** skalieren.
+- Der Videoplayer bietet **Dauerschleife**, **90° drehen** und **Zoom**. Vergrößerte Videos kannst du mit gedrückter Maustaste verschieben.
+
 ## Updates
 
 Die installierte App prüft beim Start das neueste stabile GitHub Release. Über **Nach Updates suchen** kannst du die Prüfung jederzeit erneut starten. Sobald eine neuere gültig signierte Version heruntergeladen und zur Installation bereit ist, schließt **Jetzt aktualisieren** die App und startet den Installer. Die Installation startet auch beim normalen Schließen. Die Prüfung verwendet den eingebauten öffentlichen RSA-Schlüssel und den im signierten Manifest hinterlegten SHA-256-Digest. Der Tresorinhalt und das Passwort werden dabei nicht übertragen. Der Windows-Installer kann unabhängig davon eine SmartScreen-Meldung anzeigen, da die Release-Signatur keine Windows-Authenticode-Signatur ist.

@@ -35,6 +35,8 @@ internal static class WindowsChecks
             CreateTestVideo(unrotated, "960x540");
             RunFfmpeg("-display_rotation:v:0", "90", "-i", unrotated, "-c", "copy", Path.Combine(nested, rotatedName));
 
+            CreateTestPdf(Path.Combine(nested, "Unterlagen.pdf"));
+
             using (Vault vault = Vault.Create(root, Password))
                 vault.Add([folder]);
 
@@ -58,10 +60,27 @@ internal static class WindowsChecks
                         Check(updateButton.Visible, "Update-Knopf bleibt nach dem Entsperren sichtbar.");
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
-                        Check(List(window).Items.Count == 6, "Ordner zeigt Bilder und alle Videos an.");
+                        Check(List(window).Items.Count == 7, "Ordner zeigt Bilder, Videos und PDF an.");
                         FindButton(window, "Nach oben").PerformClick();
                         Check(List(window).Items.Count == 1, "Zurück zum übergeordneten Ordner.");
                         OpenFolder(window, "Unterordner");
+
+                        var search = ControlsIn(window).OfType<TextBox>().Single(box => box.Name == "VaultSearch");
+                        search.Text = "unterlagen.PDF";
+                        Check(List(window).Items.Count == 1 && List(window).Items[0].Text.EndsWith("Unterlagen.pdf"),
+                            "Die Tresorsuche findet die Datei unabhängig von Groß- und Kleinschreibung.");
+                        List(window).Items[0].Selected = true;
+                        FindButton(window, "Öffnen").PerformClick();
+                        var pdf = window.OwnedForms.OfType<PdfWindow>().Single();
+                        var pdfTools = ControlsIn(pdf).OfType<ToolStrip>().Single();
+                        var nextPage = pdfTools.Items.OfType<ToolStripButton>().Single(button => button.Text == "Weiter");
+                        await CheckUntil(() => nextPage.Enabled && ControlsIn(pdf).OfType<PictureBox>().Single().Image is not null,
+                            "Das PDF wird direkt aus dem Tresor gerendert.");
+                        nextPage.PerformClick();
+                        await CheckUntil(() => pdfTools.Items.OfType<ToolStripLabel>().Single().Text == "Seite 2 von 2",
+                            "Die zweite PDF-Seite ist sichtbar.");
+                        pdf.Close();
+                        search.Clear();
 
                         var view = ControlsIn(window).OfType<ComboBox>().Single(box => box.Name == "MediaSize");
                         view.SelectedIndex = 3;
@@ -79,6 +98,19 @@ internal static class WindowsChecks
                         var player = window.OwnedForms.OfType<VideoWindow>().Single();
                         await CheckWeb(player, "document.querySelector('video').readyState >= 2 && " +
                             "document.querySelector('video').videoWidth === 128", "MP4 wird direkt im Programm dekodiert");
+                        var videoWeb = ControlsIn(player).OfType<WebView2>().Single().CoreWebView2;
+                        await videoWeb.ExecuteScriptAsync("document.getElementById('loop').click(); " +
+                            "const zoomControl=document.getElementById('zoom'); zoomControl.value=200; " +
+                            "zoomControl.dispatchEvent(new Event('input')); document.getElementById('rotate').click()");
+                        await CheckWeb(player, "document.querySelector('video').loop && " +
+                            "document.getElementById('zoomValue').value==='200 %' && " +
+                            "document.querySelector('video').dataset.rotation==='90' && " +
+                            "document.querySelector('video').style.transform.includes('scale(2)')",
+                            "Videoplayer aktiviert Dauerschleife, Zoom und Drehung.");
+                        await videoWeb.ExecuteScriptAsync("const looping=document.querySelector('video'); " +
+                            "looping.muted=true; looping.currentTime=looping.duration-.12; looping.play()");
+                        await CheckWeb(player, "(()=>{const v=document.querySelector('video');return !v.paused && v.currentTime<1})()",
+                            "Das Video springt in der Dauerschleife zum Anfang zurück.");
                         Select(window, "Kurzvideo.mov");
                         FindButton(window, "Öffnen").PerformClick();
                         var mov = window.OwnedForms.OfType<VideoWindow>().Single(form => form != player);
@@ -103,6 +135,12 @@ internal static class WindowsChecks
                             "Vollbild kann erneut geöffnet werden");
 
                         ImageWindow[] beforeLock = OpenImages(window);
+                        var zoomed = beforeLock[0];
+                        var photo = ControlsIn(zoomed).OfType<PictureBox>().Single();
+                        int fitWidth = photo.Width;
+                        ControlsIn(zoomed).OfType<ToolStrip>().Single().Items.OfType<ToolStripButton>()
+                            .Single(button => button.Text == "+").PerformClick();
+                        Check(photo.Width > fitWidth, "Foto kann vergrößert werden.");
                         FindButton(window, "Sperren").PerformClick();
                         Check(beforeLock.All(image => image.IsDisposed) && window.OwnedForms.Length == 0,
                             "Sperren schließt und entsorgt beide Bildfenster.");
@@ -128,10 +166,10 @@ internal static class WindowsChecks
                             window.Close();
                     }
                 };
-                using var watchdog = new System.Windows.Forms.Timer { Interval = 90_000 };
+                using var watchdog = new System.Windows.Forms.Timer { Interval = 110_000 };
                 watchdog.Tick += (_, _) =>
                 {
-                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 90 Sekunden abgeschlossen.");
+                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 110 Sekunden abgeschlossen.");
                     Application.ExitThread();
                 };
                 watchdog.Start();
@@ -145,7 +183,7 @@ internal static class WindowsChecks
             using (var restarted = new MainWindow(new ReleaseUpdate(), root))
                 Check(Locked(restarted), "Ein neu gestarteter Tresor verlangt nach dem Passwort.");
             using (Vault reopened = Vault.Open(root, Password))
-                Check(reopened.Entries.Count == 8, "Schließen und Sperren erhalten den Tresorinhalt.");
+                Check(reopened.Entries.Count == 9, "Schließen und Sperren erhalten den Tresorinhalt.");
             Console.WriteLine("MP4- und MOV-Wiedergabe einschließlich Hochkantformat, Drehmetadaten, Miniaturen und Vollbild sind geprüft.");
             return 0;
         }
@@ -155,6 +193,45 @@ internal static class WindowsChecks
             return 1;
         }
         finally { Directory.Delete(temp, true); }
+    }
+
+    private static void CreateTestPdf(string path)
+    {
+        const string pageStream = "0 0 1 rg 15 15 100 100 re f";
+        string[] objects =
+        [
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R >>",
+            $"<< /Length {pageStream.Length} >>\nstream\n{pageStream}\nendstream"
+        ];
+        using var buffer = new MemoryStream();
+        void Write(string value) => buffer.Write(System.Text.Encoding.ASCII.GetBytes(value));
+        Write("%PDF-1.4\n");
+        var offsets = new List<long>();
+        foreach (string value in objects)
+        {
+            offsets.Add(buffer.Position);
+            Write($"{offsets.Count} 0 obj\n{value}\nendobj\n");
+        }
+        long xref = buffer.Position;
+        Write($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (long offset in offsets)
+            Write($"{offset:D10} 00000 n \n");
+        Write($"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        File.WriteAllBytes(path, buffer.ToArray());
+    }
+
+    private static async Task CheckUntil(Func<bool> condition, string description)
+    {
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            if (condition())
+                return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException(description);
     }
 
     private static void CreateTestVideo(string path, string size = "128x96") =>
