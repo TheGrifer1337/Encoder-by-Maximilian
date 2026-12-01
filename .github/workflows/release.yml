@@ -17,7 +17,7 @@ permissions:
 
 concurrency:
   group: encoder-release
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   release:
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
       - name: NSIS installieren
         if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
         shell: pwsh

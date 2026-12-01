@@ -1,6 +1,6 @@
 # Encoder by Maximilian
 
-Verschlüsselter Dateitresor für Windows 10 und 11 (64 Bit).
+Verschlüsselter Dateitresor für Windows 11 (64 Bit).
 
 1. Lade `Encoder-by-Maximilian-Setup.exe` aus den GitHub Releases und starte den Installer.
 2. Lege beim ersten Start ein Tresor-Passwort mit mindestens 14 Zeichen fest.
@@ -19,13 +19,13 @@ Die installierte App prüft beim Start das neueste stabile GitHub Release. Liegt
 
 ## Build und Veröffentlichung
 
-Benötigt werden das .NET-8-SDK, NSIS 3 und OpenSSL. Setze für jede Version eine höhere dreiteilige Versionsnummer und führe in PowerShell im Projektordner aus:
+Benötigt werden das .NET-10-SDK, NSIS 3 und OpenSSL. Setze für jede Version eine höhere dreiteilige Versionsnummer und führe in PowerShell im Projektordner aus:
 
 ```powershell
 ./scripts/Build-Release.ps1 -Version 1.0.0 -SigningKey <Pfad-zum-privaten-Updateschluessel>
 ```
 
-Hänge die drei erzeugten Dateien aus `out/release` gemeinsam an das stabile Release mit dem passenden Tag (z. B. `v1.0.0`). Mit einer auf dein Konto angemeldeten GitHub CLI kann das Skript die Dateien mit `-Publish` direkt veröffentlichen. Halte den privaten Update-Schlüssel außerhalb des privaten oder öffentlichen Repositories und außerhalb der Release-Dateien. Der passende öffentliche Schlüssel liegt in `src/Encoder.App/release-public.pem`.
+Hänge die drei erzeugten Dateien aus `out/release` gemeinsam an das stabile Release mit dem passenden Tag (z. B. `v1.0.0`). Mit einer auf dein Konto angemeldeten GitHub CLI kann das Skript die Dateien mit `-Publish` direkt veröffentlichen. Halte den privaten Update-Schlüssel außerhalb des privaten oder öffentlichen Repositories und außerhalb der Release-Dateien. Für Releases über GitHub Actions hinterlegst du den privaten Schlüssel als Repository-Secret `ENCODER_RELEASE_SIGNING_KEY` und startest den Workflow **Windows-Release erstellen** mit der neuen Version. Der passende öffentliche Schlüssel liegt in `src/Encoder.App/release-public.pem`.
 
 Tresorprüfungen ausführen:
 
