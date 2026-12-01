@@ -26,16 +26,8 @@ internal static class WindowsChecks
                 bitmap.Save(Path.Combine(nested, "Bild B.png"), ImageFormat.Png);
             }
 
-            string video = Path.Combine(nested, "Kurzvideo.mp4");
-            var arguments = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
-            foreach (string argument in new[] { "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=128x96:r=24:d=2",
-                "-c:v", "libx264", "-pix_fmt", "yuv420p", video })
-                arguments.ArgumentList.Add(argument);
-            using (Process ffmpeg = Process.Start(arguments)!)
-            {
-                if (!ffmpeg.WaitForExit(15000) || ffmpeg.ExitCode != 0)
-                    throw new InvalidOperationException("MP4-Testdatei konnte nicht erzeugt werden.");
-            }
+            CreateTestVideo(Path.Combine(nested, "Kurzvideo.mp4"));
+            CreateTestVideo(Path.Combine(nested, "Kurzvideo.mov"));
 
             using (Vault vault = Vault.Create(root, Password))
                 vault.Add([folder]);
@@ -51,7 +43,7 @@ internal static class WindowsChecks
                         await Unlock(window);
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
-                        Check(List(window).Items.Count == 3, "Ordner zeigt Bilder und das Video an.");
+                        Check(List(window).Items.Count == 4, "Ordner zeigt Bilder und beide Videos an.");
                         FindButton(window, "Nach oben").PerformClick();
                         Check(List(window).Items.Count == 1, "Zurück zum übergeordneten Ordner.");
                         OpenFolder(window, "Unterordner");
@@ -71,11 +63,32 @@ internal static class WindowsChecks
                         var player = window.OwnedForms.OfType<VideoWindow>().Single();
                         await CheckWeb(player, "document.querySelector('video').readyState >= 2 && " +
                             "document.querySelector('video').videoWidth === 128", "MP4 wird direkt im Programm dekodiert");
+                        Select(window, "Kurzvideo.mov");
+                        FindButton(window, "Öffnen").PerformClick();
+                        var mov = window.OwnedForms.OfType<VideoWindow>().Single(form => form != player);
+                        await CheckWeb(mov, "document.querySelector('video').readyState >= 2 && " +
+                            "document.querySelector('video').videoWidth === 128", "MOV mit H.264 wird dekodiert");
+                        var originalBounds = mov.Bounds;
+                        var web = ControlsIn(mov).OfType<WebView2>().Single().CoreWebView2;
+                        await web.ExecuteScriptAsync("document.getElementById('fullscreen').click()");
+                        await CheckWeb(mov, "document.getElementById('fullscreen').getAttribute('aria-pressed')==='true'",
+                            "Die Vollbild-Schaltfläche aktiviert den Vollbildmodus");
+                        Check(mov.FormBorderStyle == FormBorderStyle.None && mov.Bounds == Screen.FromControl(mov).Bounds,
+                            "Das MOV-Fenster füllt den Bildschirm randlos aus.");
+                        await web.ExecuteScriptAsync("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))");
+                        await CheckWeb(mov, "document.getElementById('fullscreen').getAttribute('aria-pressed')==='false'",
+                            "Escape beendet den Vollbildmodus");
+                        Check(mov.FormBorderStyle == FormBorderStyle.Sizable && mov.Bounds == originalBounds,
+                            "Das MOV-Fenster erhält seine ursprüngliche Größe zurück.");
+                        await web.ExecuteScriptAsync("document.getElementById('fullscreen').click()");
+                        await CheckWeb(mov, "document.getElementById('fullscreen').getAttribute('aria-pressed')==='true'",
+                            "Vollbild kann erneut geöffnet werden");
+
                         ImageWindow[] beforeLock = OpenImages(window);
                         FindButton(window, "Sperren").PerformClick();
                         Check(beforeLock.All(image => image.IsDisposed) && window.OwnedForms.Length == 0,
                             "Sperren schließt und entsorgt beide Bildfenster.");
-                        Check(player.IsDisposed, "Sperren schließt auch das Videofenster.");
+                        Check(player.IsDisposed && mov.IsDisposed, "Sperren schließt auch das Vollbildvideo.");
                         Check(Locked(window), "Sperren zeigt das Passwortfeld und keinen Ordnerinhalt.");
 
                         await Unlock(window);
@@ -114,8 +127,8 @@ internal static class WindowsChecks
             using (var restarted = new MainWindow(new ReleaseUpdate(), root))
                 Check(Locked(restarted), "Ein neu gestarteter Tresor verlangt nach dem Passwort.");
             using (Vault reopened = Vault.Open(root, Password))
-                Check(reopened.Entries.Count == 5, "Schließen und Sperren erhalten den Tresorinhalt.");
-            Console.WriteLine("Ordnernavigation, parallele Bildansichten, Sperren, Programmende und Neustart sind geprüft.");
+                Check(reopened.Entries.Count == 6, "Schließen und Sperren erhalten den Tresorinhalt.");
+            Console.WriteLine("MP4- und MOV-Wiedergabe, MOV-Vollbild, Symbolgrößen, Sperren und Programmende sind geprüft.");
             return 0;
         }
         catch (Exception ex)
@@ -124,6 +137,17 @@ internal static class WindowsChecks
             return 1;
         }
         finally { Directory.Delete(temp, true); }
+    }
+
+    private static void CreateTestVideo(string path)
+    {
+        var arguments = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
+        foreach (string argument in new[] { "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=128x96:r=24:d=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", path })
+            arguments.ArgumentList.Add(argument);
+        using var ffmpeg = Process.Start(arguments)!;
+        if (!ffmpeg.WaitForExit(15000) || ffmpeg.ExitCode != 0)
+            throw new InvalidOperationException("Testvideo konnte nicht erzeugt werden.");
     }
 
     private static bool Locked(MainWindow window) =>

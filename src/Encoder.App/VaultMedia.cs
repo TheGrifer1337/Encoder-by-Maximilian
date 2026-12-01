@@ -23,6 +23,13 @@ internal sealed class VaultMedia : UserControl
 
     internal event Action<VaultEntry, bool>? EntrySelected;
     internal event Action? PreviewUnavailable;
+    internal event Action<bool?>? FullscreenRequested;
+
+    internal void UpdateFullscreenButton(bool fullscreen)
+    {
+        if (!closed)
+            web.CoreWebView2?.PostWebMessageAsString(fullscreen ? "fullscreen:on" : "fullscreen:off");
+    }
 
     internal VaultMedia(Vault vault, VaultEntry[] entries, int size, bool player = false)
     {
@@ -99,9 +106,18 @@ internal sealed class VaultMedia : UserControl
 
     private void MessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (closed || args.Source != Page || player)
+        if (closed || args.Source != Page)
             return;
-        string[] fields = args.TryGetWebMessageAsString().Split(':');
+        string message = args.TryGetWebMessageAsString();
+        if (player)
+        {
+            if (message == "fullscreen:toggle")
+                FullscreenRequested?.Invoke(null);
+            else if (message == "fullscreen:exit")
+                FullscreenRequested?.Invoke(false);
+            return;
+        }
+        string[] fields = message.Split(':');
         if (fields.Length != 2 || !int.TryParse(fields[0], out int index) || (uint)index >= (uint)entries.Length)
             return;
         if (fields[1] == "thumbdone")
@@ -349,11 +365,34 @@ internal sealed class VaultMedia : UserControl
         html,body{height:100%;margin:0;background:#101726;color:white;font:16px "Segoe UI",sans-serif}
         body{display:grid;place-items:center} video{width:100%;height:100%;object-fit:contain}
         #error{padding:20px;text-align:center}
+        #fullscreen{position:absolute;top:12px;right:12px;z-index:1;padding:8px 12px;color:white;
+                    background:#172439;border:1px solid #6b819d;border-radius:6px;cursor:pointer;font:inherit}
+        #fullscreen:focus-visible{outline:2px solid #77cdff}
         </style>
+        <button id="fullscreen" type="button" aria-pressed="false">Vollbild</button>
         <video controls playsinline preload="auto" controlslist="nodownload nofullscreen" disablepictureinpicture disableremoteplayback></video>
         <p id="error" hidden>Dieses Video konnte nicht abgespielt werden. Das Format oder der Codec wird von Windows möglicherweise nicht unterstützt.</p>
         <script>
         const video=document.querySelector('video');
+        const fullscreen=document.getElementById('fullscreen');
+        const host=window.chrome.webview;
+        fullscreen.addEventListener('click',()=>host.postMessage('fullscreen:toggle'));
+        host.addEventListener('message',event=>{
+          if(event.data==='fullscreen:on' || event.data==='fullscreen:off'){
+            const active=event.data==='fullscreen:on';
+            fullscreen.setAttribute('aria-pressed',String(active));
+            fullscreen.textContent=active?'Vollbild verlassen':'Vollbild';
+          }
+        });
+        document.addEventListener('keydown',event=>{
+          if(event.repeat) return;
+          if(event.key==='F11'){
+            event.preventDefault();
+            host.postMessage('fullscreen:toggle');
+          } else if(event.key==='Escape'){
+            host.postMessage('fullscreen:exit');
+          }
+        });
         video.addEventListener('error',()=>{
           video.hidden=true; document.getElementById('error').hidden=false;
         });
