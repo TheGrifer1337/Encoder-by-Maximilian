@@ -49,14 +49,29 @@ jobs:
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { throw "GitHub Release $tag existiert bereits." }
           $info = $info | ConvertFrom-Json
           $assets = ".github/release-assets/$tag"
+          $zip = "Encoder-by-Maximilian-$version-Windows.zip"
+          $setup = Join-Path $env:RUNNER_TEMP 'Encoder-by-Maximilian-Setup.exe'
+          if ($zip -notin $info.assets.name) {
+            gh release download $tag --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
+            if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
+            $zipPath = Join-Path $env:RUNNER_TEMP $zip
+            Compress-Archive -LiteralPath $setup -DestinationPath $zipPath
+            Push-Location $env:RUNNER_TEMP
+            try {
+              gh release upload $tag $zip --repo $env:GITHUB_REPOSITORY
+              if ($LASTEXITCODE -ne 0) { throw 'Das ZIP konnte nicht veröffentlicht werden.' }
+            } finally { Pop-Location }
+          }
           if (!$info.isPrerelease -or !(Test-Path "$assets/encoder-update.sig")) { exit 0 }
           $stable = gh release view --json tagName --jq '.tagName'
           if ($LASTEXITCODE -eq 0 -and [version]$stable.TrimStart('v') -ge [version]$version) {
             throw 'Eine gleich neue oder neuere stabile Version ist bereits veröffentlicht.'
           }
 
-          gh release download $tag --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
-          if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
+          if (!(Test-Path $setup)) {
+            gh release download $tag --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
+            if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
+          }
           openssl dgst -sha256 -verify src/Encoder.App/release-public.pem -signature "$assets/encoder-update.sig" "$assets/encoder-update.json"
           if ($LASTEXITCODE -ne 0) { throw 'Die Update-Signatur ist ungültig.' }
           $manifest = Get-Content "$assets/encoder-update.json" -Raw | ConvertFrom-Json
@@ -111,7 +126,9 @@ jobs:
             }
             ./scripts/Build-Release.ps1 @parameters
             ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe
-            $files = @('out/release/Encoder-by-Maximilian-Setup.exe')
+            $zip = "out/release/Encoder-by-Maximilian-$env:RELEASE_VERSION-Windows.zip"
+            Compress-Archive -LiteralPath 'out/release/Encoder-by-Maximilian-Setup.exe' -DestinationPath $zip
+            $files = @('out/release/Encoder-by-Maximilian-Setup.exe', $zip)
             $visibility = '--prerelease'
             if ($parameters.SigningKey) {
               $files += 'out/release/encoder-update.json', 'out/release/encoder-update.sig'
