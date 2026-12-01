@@ -363,8 +363,10 @@ internal sealed class VaultMedia : UserControl
         <!doctype html><html lang="de"><meta charset="utf-8">
         <style>
         html,body{height:100%;margin:0;background:#101726;color:white;font:16px "Segoe UI",sans-serif}
-        body{display:grid;place-items:center} video{width:100%;height:100%;object-fit:contain}
-        #error{padding:20px;text-align:center}
+        body{position:relative;overflow:hidden}
+        video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;object-position:center}
+        video[hidden]{display:none}
+        #error{position:absolute;inset:0;margin:0;padding:20px;align-content:center;text-align:center}
         #fullscreen{position:absolute;top:12px;right:12px;z-index:1;padding:8px 12px;color:white;
                     background:#172439;border:1px solid #6b819d;border-radius:6px;cursor:pointer;font:inherit}
         #fullscreen:focus-visible{outline:2px solid #77cdff}

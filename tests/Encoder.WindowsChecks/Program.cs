@@ -28,6 +28,12 @@ internal static class WindowsChecks
 
             CreateTestVideo(Path.Combine(nested, "Kurzvideo.mp4"));
             CreateTestVideo(Path.Combine(nested, "Kurzvideo.mov"));
+            const string portraitName = "Hochkant.mp4";
+            const string rotatedName = "Hochkant mit Drehung.mov";
+            CreateTestVideo(Path.Combine(nested, portraitName), "540x960");
+            string unrotated = Path.Combine(temp, "Querformat.mov");
+            CreateTestVideo(unrotated, "960x540");
+            RunFfmpeg("-display_rotation:v:0", "90", "-i", unrotated, "-c", "copy", Path.Combine(nested, rotatedName));
 
             using (Vault vault = Vault.Create(root, Password))
                 vault.Add([folder]);
@@ -43,7 +49,7 @@ internal static class WindowsChecks
                         await Unlock(window);
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
-                        Check(List(window).Items.Count == 4, "Ordner zeigt Bilder und beide Videos an.");
+                        Check(List(window).Items.Count == 6, "Ordner zeigt Bilder und alle Videos an.");
                         FindButton(window, "Nach oben").PerformClick();
                         Check(List(window).Items.Count == 1, "Zurück zum übergeordneten Ordner.");
                         OpenFolder(window, "Unterordner");
@@ -51,7 +57,8 @@ internal static class WindowsChecks
                         var view = ControlsIn(window).OfType<ComboBox>().Single(box => box.Name == "MediaSize");
                         view.SelectedIndex = 3;
                         await CheckWeb(window, "document.querySelectorAll('figure img').length===2 && " +
-                            "document.querySelector('figure canvas')!==null && " +
+                            "Array.from(document.querySelectorAll('button[title^=Hochkant] canvas')).length===2 && " +
+                            "Array.from(document.querySelectorAll('button[title^=Hochkant] canvas')).every(c=>c.height>c.width) && " +
                             "document.querySelector('main').style.getPropertyValue('--tile')==='225'",
                             "Bild- und Video-Miniaturen in der großen Ansicht");
                         view.SelectedIndex = 1;
@@ -68,6 +75,8 @@ internal static class WindowsChecks
                         var mov = window.OwnedForms.OfType<VideoWindow>().Single(form => form != player);
                         await CheckWeb(mov, "document.querySelector('video').readyState >= 2 && " +
                             "document.querySelector('video').videoWidth === 128", "MOV mit H.264 wird dekodiert");
+                        await CheckPortrait(window, portraitName);
+                        await CheckPortrait(window, rotatedName);
                         var originalBounds = mov.Bounds;
                         var web = ControlsIn(mov).OfType<WebView2>().Single().CoreWebView2;
                         await web.ExecuteScriptAsync("document.getElementById('fullscreen').click()");
@@ -110,10 +119,10 @@ internal static class WindowsChecks
                             window.Close();
                     }
                 };
-                using var watchdog = new System.Windows.Forms.Timer { Interval = 65_000 };
+                using var watchdog = new System.Windows.Forms.Timer { Interval = 90_000 };
                 watchdog.Tick += (_, _) =>
                 {
-                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 65 Sekunden abgeschlossen.");
+                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 90 Sekunden abgeschlossen.");
                     Application.ExitThread();
                 };
                 watchdog.Start();
@@ -127,8 +136,8 @@ internal static class WindowsChecks
             using (var restarted = new MainWindow(new ReleaseUpdate(), root))
                 Check(Locked(restarted), "Ein neu gestarteter Tresor verlangt nach dem Passwort.");
             using (Vault reopened = Vault.Open(root, Password))
-                Check(reopened.Entries.Count == 6, "Schließen und Sperren erhalten den Tresorinhalt.");
-            Console.WriteLine("MP4- und MOV-Wiedergabe, MOV-Vollbild, Symbolgrößen, Sperren und Programmende sind geprüft.");
+                Check(reopened.Entries.Count == 8, "Schließen und Sperren erhalten den Tresorinhalt.");
+            Console.WriteLine("MP4- und MOV-Wiedergabe einschließlich Hochkantformat, Drehmetadaten, Miniaturen und Vollbild sind geprüft.");
             return 0;
         }
         catch (Exception ex)
@@ -139,15 +148,48 @@ internal static class WindowsChecks
         finally { Directory.Delete(temp, true); }
     }
 
-    private static void CreateTestVideo(string path)
+    private static void CreateTestVideo(string path, string size = "128x96") =>
+        RunFfmpeg("-f", "lavfi", "-i", $"testsrc2=s={size}:r=24:d=2",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", path);
+
+    private static void RunFfmpeg(params string[] args)
     {
         var arguments = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
-        foreach (string argument in new[] { "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=128x96:r=24:d=2",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", path })
+        arguments.ArgumentList.Add("-v");
+        arguments.ArgumentList.Add("error");
+        foreach (string argument in args)
             arguments.ArgumentList.Add(argument);
         using var ffmpeg = Process.Start(arguments)!;
         if (!ffmpeg.WaitForExit(15000) || ffmpeg.ExitCode != 0)
             throw new InvalidOperationException("Testvideo konnte nicht erzeugt werden.");
+    }
+
+    private static async Task CheckPortrait(MainWindow window, string name)
+    {
+        Select(window, name);
+        FindButton(window, "Öffnen").PerformClick();
+        var portrait = window.OwnedForms.OfType<VideoWindow>().Single(form => form.Text.StartsWith(name, StringComparison.Ordinal));
+        try
+        {
+            portrait.ClientSize = new Size(480, 340);
+            const string fits = "(()=>{const v=document.querySelector('video'); const r=v.getBoundingClientRect(); " +
+                "return v.readyState>=2 && v.videoWidth===540 && v.videoHeight===960 && " +
+                "getComputedStyle(v).objectFit==='contain' && r.left>=0 && r.top>=0 && " +
+                "r.right<=innerWidth+1 && r.bottom<=innerHeight+1 && " +
+                "document.documentElement.scrollHeight<=innerHeight+1})()";
+
+            await CheckWeb(portrait, fits, $"{name} passt vollständig ins Videofenster.");
+            var web = ControlsIn(portrait).OfType<WebView2>().Single().CoreWebView2;
+            await web.ExecuteScriptAsync("const clip=document.querySelector('video'); clip.muted=true; clip.currentTime=0.5; clip.play()");
+            await CheckWeb(portrait, "document.querySelector('video').currentTime>0.6",
+                $"{name} kann nach dem Springen abgespielt werden.");
+            await web.ExecuteScriptAsync("document.getElementById('fullscreen').click()");
+            await CheckWeb(portrait, "document.getElementById('fullscreen').getAttribute('aria-pressed')==='true' && " + fits,
+                $"{name} passt vollständig ins Vollbild.");
+            Check(portrait.Bounds == Screen.FromControl(portrait).Bounds,
+                "Das Hochkantvideo wird in einem randlosen Vollbildfenster angezeigt.");
+        }
+        finally { portrait.Close(); }
     }
 
     private static bool Locked(MainWindow window) =>
