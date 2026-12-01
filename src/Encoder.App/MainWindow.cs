@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using Encoder.Core;
 using Microsoft.Win32;
 
@@ -16,19 +15,23 @@ internal sealed class MainWindow : Form
     private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 32, Padding = new(16, 5, 0, 0) };
     private readonly CancellationTokenSource closing = new();
     private readonly System.Windows.Forms.Timer autoLock = new() { Interval = 5000 };
-    private readonly ReleaseUpdate updates;
+    private readonly string vaultPath;
+    private readonly Dictionary<Guid, ImageWindow> viewers = [];
     private TreeView? tree;
     private Label? details;
     private PictureBox? picture;
+    private ListView? folderContents;
+    private Button? up;
     private Vault? vault;
     private bool busy;
     private bool lockPending;
+    private bool closePending;
     private long lastActivity;
     private Form? passwordDialog;
 
-    public MainWindow(ReleaseUpdate updates)
+    public MainWindow(ReleaseUpdate updates, string vaultPath)
     {
-        this.updates = updates;
+        this.vaultPath = vaultPath;
         Text = Program.Name;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         Font = new Font("Segoe UI", 10);
@@ -50,19 +53,26 @@ internal sealed class MainWindow : Form
         Controls.Add(status);
         Controls.Add(header);
         ShowLocked();
-        Shown += async (_, _) => status.Text = await this.updates.Check(closing.Token);
+        Shown += async (_, _) => status.Text = await updates.Check(closing.Token);
         FormClosing += (_, e) =>
         {
-            if (busy && e.CloseReason == CloseReason.UserClosing)
+            CloseMedia();
+            if (busy)
+            {
+                closePending = true;
+                content.Visible = false;
+                status.Text = "Encoder wird nach dem laufenden Vorgang geschlossen.";
                 e.Cancel = true;
+                return;
+            }
+            ReleaseSession();
         };
-        FormClosed += (_, _) =>
+        Disposed += (_, _) =>
         {
             closing.Cancel();
             autoLock.Dispose();
             SystemEvents.SessionSwitch -= SessionSwitch;
-            ClearImage();
-            vault?.Dispose();
+            ReleaseSession();
             logo.Image?.Dispose();
         };
         autoLock.Tick += (_, _) =>
@@ -85,7 +95,7 @@ internal sealed class MainWindow : Form
     private void ShowLocked()
     {
         ResetContent();
-        bool exists = Vault.Exists(Program.VaultPath) || Directory.Exists(Program.VaultPath);
+        bool exists = Vault.Exists(vaultPath) || Directory.Exists(vaultPath);
         var card = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 3, Padding = new(16)
@@ -126,9 +136,10 @@ internal sealed class MainWindow : Form
             repeat?.Clear();
             await Run(async () =>
             {
-                vault = await Task.Run(() => exists ? Vault.Open(Program.VaultPath, secret) :
-                    Vault.Create(Program.VaultPath, secret));
-                ShowUnlocked();
+                vault = await Task.Run(() => exists ? Vault.Open(vaultPath, secret) :
+                    Vault.Create(vaultPath, secret));
+                if (!lockPending && !closePending)
+                    ShowUnlocked();
             });
         }, primary: true);
         form.Controls.Add(unlock);
@@ -161,6 +172,7 @@ internal sealed class MainWindow : Form
             if (picker.ShowDialog(this) == DialogResult.OK)
                 await Import([picker.SelectedPath]);
         }));
+        toolbar.Controls.Add(Button("Öffnen", (_, _) => OpenEntry(SelectedEntry())));
         toolbar.Controls.Add(Button("Exportieren", async (_, _) => await Export()));
         toolbar.Controls.Add(Button("Entfernen", async (_, _) => await RemoveEntry()));
         toolbar.Controls.Add(Button("Sicherung erstellen", async (_, _) => await Backup()));
@@ -177,106 +189,219 @@ internal sealed class MainWindow : Form
             BorderStyle = BorderStyle.None, HideSelection = false, ItemHeight = 28, AccessibleName = "Tresorinhalt"
         };
         picture = new PictureBox { Dock = DockStyle.Fill, BackColor = Surface, SizeMode = PictureBoxSizeMode.Zoom };
-        details = LabelText("Wähle eine Datei für die Vorschau.", 11, FontStyle.Regular, DockStyle.Top, 44);
-        details.Padding = new(12, 9, 0, 0);
+        folderContents = new ListView
+        {
+            Name = "FolderContents", Dock = DockStyle.Fill, View = View.Details, BorderStyle = BorderStyle.None,
+            BackColor = Surface, ForeColor = Foreground, FullRowSelect = true, MultiSelect = false,
+            HideSelection = false, AccessibleName = "Ordnerinhalt"
+        };
+        folderContents.Columns.Add("Name", 245);
+        folderContents.Columns.Add("Typ", 80);
+        folderContents.Columns.Add("Größe", 110, HorizontalAlignment.Right);
+        folderContents.Resize += (sender, _) =>
+        {
+            var list = (ListView)sender!;
+            list.Columns[0].Width = Math.Max(100, list.ClientSize.Width - 210);
+        };
+        folderContents.ItemActivate += (_, _) => OpenEntry(SelectedEntry());
+
+        var location = new Panel { Dock = DockStyle.Top, Height = 50, Padding = new(8, 6, 8, 6) };
+        up = Button("Nach oben", (_, _) => OpenParent());
+        up.Dock = DockStyle.Left;
+        details = LabelText("Tresor", 11, FontStyle.Regular, DockStyle.Fill);
+        details.Padding = new(12, 0, 0, 0);
+        details.TextAlign = ContentAlignment.MiddleLeft;
         details.AutoEllipsis = true;
         details.ForeColor = Muted;
+        location.Controls.Add(details);
+        location.Controls.Add(up);
         split.Panel1.Controls.Add(tree);
+        split.Panel2.Controls.Add(folderContents);
         split.Panel2.Controls.Add(picture);
-        split.Panel2.Controls.Add(details);
+        split.Panel2.Controls.Add(location);
         content.Controls.Add(split);
         content.Controls.Add(toolbar);
 
-        tree.AfterSelect += (_, _) => Preview();
-        tree.NodeMouseDoubleClick += async (_, e) =>
+        tree.AfterSelect += (_, _) => ShowSelection();
+        tree.NodeMouseDoubleClick += (_, e) =>
         {
-            if (e.Node.Tag is VaultEntry { Blob: not null } entry && !ImageSupported(entry))
-                await Export();
+            if (e.Node?.Tag is VaultEntry { Blob: not null } image)
+                OpenEntry(image);
         };
-        content.AllowDrop = true;
-        tree.AllowDrop = true;
-        picture.AllowDrop = true;
-        tree.DragEnter += VaultDragEnter;
-        picture.DragEnter += VaultDragEnter;
-        tree.DragDrop += VaultDragDrop;
-        picture.DragDrop += VaultDragDrop;
+        tree.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                OpenEntry(tree.SelectedNode?.Tag as VaultEntry);
+                e.SuppressKeyPress = true;
+            }
+        };
+        tree.AfterExpand += (_, _) => lastActivity = Environment.TickCount64;
+        tree.AfterCollapse += (_, _) => lastActivity = Environment.TickCount64;
+        folderContents.SelectedIndexChanged += (_, _) => lastActivity = Environment.TickCount64;
+
+        foreach (Control dropTarget in new Control[] { tree, picture, folderContents })
+        {
+            dropTarget.AllowDrop = true;
+            dropTarget.DragEnter += VaultDragEnter;
+            dropTarget.DragDrop += VaultDragDrop;
+        }
         RefreshTree();
     }
 
     private void ResetContent()
     {
         ClearImage();
-        while (content.Controls.Count > 0)
-            content.Controls[0].Dispose();
+        var previous = content.Controls.Cast<Control>().ToArray();
+        content.Controls.Clear();
+        foreach (Control control in previous)
+            control.Dispose();
         tree = null;
         picture = null;
+        folderContents = null;
+        up = null;
         details = null;
         AcceptButton = null;
     }
 
+    private VaultEntry? SelectedEntry()
+    {
+        if (folderContents is { Visible: true } list && list.SelectedItems.Count != 0)
+            return list.SelectedItems[0].Tag as VaultEntry;
+        return tree?.SelectedNode?.Tag as VaultEntry;
+    }
+
     private void RefreshTree()
     {
-        if (tree is null || vault is null)
+        if (tree is null || vault is null || lockPending || closePending)
             return;
-        ClearImage();
+
+        string selectedPath = tree.SelectedNode?.Name ?? "";
+        var root = new TreeNode("Tresor") { Name = "" };
+        var nodes = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase) { [""] = root };
         tree.BeginUpdate();
         try
         {
             tree.Nodes.Clear();
-            var nodes = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase);
+            tree.Nodes.Add(root);
             foreach (VaultEntry entry in vault.Entries.OrderBy(e => e.Path.Count(ch => ch == '/'))
                 .ThenBy(e => e.Blob is not null).ThenBy(e => e.Path, StringComparer.CurrentCultureIgnoreCase))
             {
                 int separator = entry.Path.LastIndexOf('/');
-                var node = new TreeNode(entry.Path[(separator + 1)..]) { Tag = entry };
-                if (separator < 0)
-                    tree.Nodes.Add(node);
-                else
-                    nodes[entry.Path[..separator]].Nodes.Add(node);
+                var node = new TreeNode(entry.Path[(separator + 1)..]) { Name = entry.Path, Tag = entry };
+                string parent = separator < 0 ? "" : entry.Path[..separator];
+                nodes[parent].Nodes.Add(node);
                 nodes.Add(entry.Path, node);
             }
+
+            root.Expand();
+            while (!nodes.ContainsKey(selectedPath))
+            {
+                int separator = selectedPath.LastIndexOf('/');
+                selectedPath = separator < 0 ? "" : selectedPath[..separator];
+            }
+            tree.SelectedNode = nodes[selectedPath];
+            tree.SelectedNode.EnsureVisible();
         }
         finally { tree.EndUpdate(); }
-        details!.Text = tree.Nodes.Count == 0
-            ? "Dateien oder Ordner hinzufügen oder hierher ziehen."
-            : "Wähle eine Datei für die Vorschau.";
+        ShowSelection();
     }
 
-    private void Preview()
+    private void ShowSelection()
     {
-        if (busy || tree?.SelectedNode?.Tag is not VaultEntry entry || vault is null)
+        if (vault is null || lockPending || closePending || tree?.SelectedNode is not TreeNode node)
             return;
+
         lastActivity = Environment.TickCount64;
         ClearImage();
-        details!.Text = entry.Blob is null ? entry.Path + "  ·  Ordner" :
-            $"{entry.Path}  ·  {entry.Length:N0} Bytes";
-        if (!ImageSupported(entry))
+        up!.Enabled = node.Parent is not null;
+        if (node.Tag is not VaultEntry { Blob: not null } entry)
+        {
+            picture!.Visible = false;
+            folderContents!.Visible = true;
+            details!.Text = node.Parent is null ? "Tresor" : "Tresor / " + node.Name.Replace("/", " / ");
+            folderContents.BeginUpdate();
+            try
+            {
+                folderContents.Items.Clear();
+                foreach (TreeNode child in node.Nodes)
+                {
+                    if (child.Tag is not VaultEntry item)
+                        continue;
+                    bool isFolder = item.Blob is null;
+                    string kind = isFolder ? "Ordner" : VaultImages.Supports(item) ? "Bild" : "Datei";
+                    string size = isFolder ? "" : $"{item.Length:N0} B";
+                    folderContents.Items.Add(new ListViewItem([child.Text, kind, size]) { Tag = item });
+                }
+            }
+            finally { folderContents.EndUpdate(); }
             return;
-        if (entry.Length > 30 * 1024 * 1024)
-        {
-            details.Text = "Das Bild ist für die Vorschau zu groß. Du kannst es exportieren.";
+        }
+
+        folderContents!.Visible = false;
+        picture!.Visible = true;
+        details!.Text = $"{entry.Path}  ·  {entry.Length:N0} Bytes";
+        if (!VaultImages.Supports(entry))
             return;
-        }
-        using var bytes = new MemoryStream((int)entry.Length);
-        try
-        {
-            vault.ReadFile(entry, bytes);
-            bytes.Position = 0;
-            using Image image = Image.FromStream(bytes, useEmbeddedColorManagement: false, validateImageData: true);
-            if ((long)image.Width * image.Height > 40_000_000)
-                throw new InvalidDataException();
-            picture!.Image = new Bitmap(image);
-        }
-        catch (Exception ex) when (ex is IOException or CryptographicException or
-            ArgumentException or ExternalException or OutOfMemoryException)
-        {
-            details.Text = "Für diese Datei konnte keine Bildvorschau geladen werden.";
-        }
-        finally { CryptographicOperations.ZeroMemory(bytes.GetBuffer()); }
+
+        try { picture.Image = VaultImages.Load(vault, entry); }
+        catch (Exception ex) when (VaultImages.IsReadError(ex)) { details.Text = ex.Message; }
     }
 
-    private static bool ImageSupported(VaultEntry entry) => entry.Blob is not null &&
-        Path.GetExtension(entry.Path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp" or ".gif" or ".tif" or ".tiff";
+    private void OpenParent()
+    {
+        if (tree?.SelectedNode?.Parent is TreeNode parent)
+        {
+            tree.SelectedNode = parent;
+            folderContents?.Focus();
+        }
+    }
+
+    private void OpenEntry(VaultEntry? entry)
+    {
+        if (busy || lockPending || closePending || vault is null || entry is null)
+            return;
+
+        lastActivity = Environment.TickCount64;
+        if (entry.Blob is not Guid id)
+        {
+            if (tree!.Nodes.Find(entry.Path, true).FirstOrDefault() is TreeNode folder)
+            {
+                tree.SelectedNode = folder;
+                folder.Expand();
+                folderContents!.Focus();
+            }
+            return;
+        }
+
+        if (!VaultImages.Supports(entry))
+        {
+            status.Text = "Für diesen Dateityp gibt es keine Ansicht im Tresor.";
+            return;
+        }
+
+        if (viewers.TryGetValue(id, out ImageWindow? open))
+        {
+            open.Activate();
+            return;
+        }
+
+        try
+        {
+            var window = new ImageWindow(entry.Path, VaultImages.Load(vault, entry));
+            viewers.Add(id, window);
+            window.FormClosed += (_, _) => viewers.Remove(id);
+            window.Activated += (_, _) => lastActivity = Environment.TickCount64;
+            try { window.Show(this); }
+            catch
+            {
+                viewers.Remove(id);
+                window.Dispose();
+                throw;
+            }
+        }
+        catch (Exception ex) when (VaultImages.IsReadError(ex)) { ShowError(ex.Message); }
+    }
 
     private void ClearImage()
     {
@@ -286,19 +411,40 @@ internal sealed class MainWindow : Form
         image.Dispose();
     }
 
+    private void CloseMedia()
+    {
+        ClearImage();
+        foreach (ImageWindow window in viewers.Values.ToArray())
+            window.Close();
+        viewers.Clear();
+    }
+
+    private void ReleaseSession()
+    {
+        CloseMedia();
+        vault?.Dispose();
+        vault = null;
+    }
+
     private void Lock()
     {
         passwordDialog?.Close();
+        CloseMedia();
         if (busy)
         {
             lockPending = true;
+            content.Visible = false;
+            status.Text = "Tresor wird nach dem laufenden Vorgang gesperrt.";
             return;
         }
-        if (vault is null)
+        if (vault is null && !lockPending)
             return;
-        vault.Dispose();
-        vault = null;
+
+        lockPending = false;
+        ReleaseSession();
+        status.Text = "Tresor gesperrt.";
         ShowLocked();
+        content.Visible = true;
     }
 
     private async Task Run(Func<Task> action, string? notice = null)
@@ -312,21 +458,24 @@ internal sealed class MainWindow : Form
         try
         {
             await action();
-            if (notice is not null)
+            if (notice is not null && !lockPending && !closePending)
                 status.Text = notice;
         }
-        catch (Exception ex) { ShowError(ex.Message); }
+        catch (Exception ex)
+        {
+            if (!lockPending && !closePending)
+                ShowError(ex.Message);
+        }
         finally
         {
             busy = false;
             UseWaitCursor = false;
             content.Enabled = true;
             lastActivity = Environment.TickCount64;
-            if (lockPending)
-            {
-                lockPending = false;
+            if (closePending)
+                Close();
+            else if (lockPending)
                 Lock();
-            }
         }
     }
 
@@ -338,7 +487,7 @@ internal sealed class MainWindow : Form
 
     private async Task Export()
     {
-        if (tree?.SelectedNode?.Tag is not VaultEntry entry)
+        if (SelectedEntry() is not VaultEntry entry)
         {
             ShowError("Wähle eine Datei oder einen Ordner aus.");
             return;
@@ -377,7 +526,7 @@ internal sealed class MainWindow : Form
 
     private async Task RemoveEntry()
     {
-        if (tree?.SelectedNode?.Tag is not VaultEntry entry)
+        if (SelectedEntry() is not VaultEntry entry)
         {
             ShowError("Wähle eine Datei oder einen Ordner aus.");
             return;
@@ -389,6 +538,10 @@ internal sealed class MainWindow : Form
         await Run(async () =>
         {
             await Task.Run(() => vault!.Remove(entry));
+            foreach (var viewer in viewers.ToArray())
+                if (viewer.Value.EntryPath.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
+                    viewer.Value.EntryPath.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
+                    viewer.Value.Close();
             RefreshTree();
         }, "Eintrag aus dem Tresor entfernt.");
     }
@@ -437,7 +590,7 @@ internal sealed class MainWindow : Form
             return;
         await Run(async () =>
         {
-            await Task.Run(() => Vault.Restore(Program.VaultPath, picker.FileName, secret));
+            await Task.Run(() => Vault.Restore(vaultPath, picker.FileName, secret));
             ShowLocked();
         }, "Sicherung wiederhergestellt. Entsperre sie mit dem bisherigen Tresor-Passwort.");
     }

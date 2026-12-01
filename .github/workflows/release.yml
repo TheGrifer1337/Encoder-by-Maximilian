@@ -4,12 +4,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/release.yml'
-      - 'installer/Encoder.nsi'
-      - '.github/release-assets/v1.0.0/**'
+      - '.github/staged-release-version'
+      - '.github/release-assets/**'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Dreiteilige Versionsnummer, zum Beispiel 1.0.1'
+        description: 'Dreiteilige Versionsnummer, zum Beispiel 1.1.1'
         required: true
         type: string
 
@@ -18,7 +18,7 @@ permissions:
 
 concurrency:
   group: encoder-release
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -28,51 +28,68 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Erstes Release oder Signatur vorbereiten
-        if: github.event_name == 'push'
-        id: initial
+      - name: Version und Veröffentlichungsstand prüfen
+        id: release
         shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          gh release view v1.0.0 --json tagName 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            $assets = '.github/release-assets/v1.0.0'
-            if (Test-Path "$assets/encoder-update.sig") {
-              gh release download v1.0.0 --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
-              if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
-              openssl dgst -sha256 -verify src/Encoder.App/release-public.pem -signature "$assets/encoder-update.sig" "$assets/encoder-update.json"
-              if ($LASTEXITCODE -ne 0) { throw 'Die Update-Signatur ist ungültig.' }
-              $manifest = Get-Content "$assets/encoder-update.json" -Raw | ConvertFrom-Json
-              $setup = Join-Path $env:RUNNER_TEMP 'Encoder-by-Maximilian-Setup.exe'
-              if ($manifest.version -ne '1.0.0' -or $manifest.product -ne 'Encoder by Maximilian' -or
-                  $manifest.bytes -ne (Get-Item $setup).Length -or $manifest.sha256 -ne (Get-FileHash $setup).Hash) {
-                throw 'Signierte Metadaten passen nicht zur veröffentlichten EXE.'
-              }
-              $names = gh release view v1.0.0 --json assets --jq '.assets[].name'
-              if ($LASTEXITCODE -ne 0) { throw 'Release-Dateien konnten nicht gelesen werden.' }
-              foreach ($name in 'encoder-update.json','encoder-update.sig') {
-                if ($name -notin $names) {
-                  gh release upload v1.0.0 "$assets/$name"
-                  if ($LASTEXITCODE -ne 0) { throw 'Signaturdatei konnte nicht veröffentlicht werden.' }
-                }
-              }
-            }
-          } else {
-            'build=true' >> $env:GITHUB_OUTPUT
+          $version = $env:REQUESTED_VERSION
+          if ($env:GITHUB_EVENT_NAME -eq 'push') {
+            $version = (Get-Content .github/staged-release-version -Raw).Trim()
           }
-          exit 0
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Ungültige Versionsnummer.' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $tag = "v$version"
+          $info = gh release view $tag --json isPrerelease,isDraft,assets 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            'build=true' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { throw "GitHub Release $tag existiert bereits." }
+          $info = $info | ConvertFrom-Json
+          $assets = ".github/release-assets/$tag"
+          if (!$info.isPrerelease -or !(Test-Path "$assets/encoder-update.sig")) { exit 0 }
+          $stable = gh release view --json tagName --jq '.tagName'
+          if ($LASTEXITCODE -eq 0 -and [version]$stable.TrimStart('v') -ge [version]$version) {
+            throw 'Eine gleich neue oder neuere stabile Version ist bereits veröffentlicht.'
+          }
+
+          gh release download $tag --pattern 'Encoder-by-Maximilian-Setup.exe' --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Die veröffentlichte EXE fehlt.' }
+          openssl dgst -sha256 -verify src/Encoder.App/release-public.pem -signature "$assets/encoder-update.sig" "$assets/encoder-update.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Die Update-Signatur ist ungültig.' }
+          $manifest = Get-Content "$assets/encoder-update.json" -Raw | ConvertFrom-Json
+          $setup = Join-Path $env:RUNNER_TEMP 'Encoder-by-Maximilian-Setup.exe'
+          if ($manifest.version -ne $version -or $manifest.product -ne 'Encoder by Maximilian' -or
+              $manifest.bytes -ne (Get-Item $setup).Length -or $manifest.sha256 -ne (Get-FileHash $setup).Hash) {
+            throw 'Signierte Metadaten passen nicht zur veröffentlichten EXE.'
+          }
+          foreach ($name in 'encoder-update.json','encoder-update.sig') {
+            if ($name -notin $info.assets.name) {
+              gh release upload $tag "$assets/$name"
+              if ($LASTEXITCODE -ne 0) { throw 'Signaturdatei konnte nicht veröffentlicht werden.' }
+            }
+          }
+          gh release edit $tag --prerelease=false --latest
+          if ($LASTEXITCODE -ne 0) { throw 'Signiertes Release konnte nicht freigegeben werden.' }
       - uses: actions/setup-dotnet@v4
-        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
+        if: steps.release.outputs.build == 'true'
         with:
           dotnet-version: '10.0.x'
       - name: NSIS installieren
-        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
+        if: steps.release.outputs.build == 'true'
         shell: pwsh
         run: choco install nsis --yes --no-progress
+      - name: Tresorfenster unter Windows prüfen
+        if: steps.release.outputs.build == 'true'
+        shell: pwsh
+        run: dotnet run --project tests/Encoder.WindowsChecks -c Release
       - name: Installer bauen und unter Windows prüfen
-        if: github.event_name == 'workflow_dispatch' || steps.initial.outputs.build == 'true'
+        if: steps.release.outputs.build == 'true'
         shell: pwsh
         env:
-          RELEASE_VERSION: ${{ inputs.version || '1.0.0' }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
           RELEASE_KEY: ${{ secrets.ENCODER_RELEASE_SIGNING_KEY }}
         run: |
           $nsis = Join-Path ${env:ProgramFiles(x86)} 'NSIS/makensis.exe'
@@ -90,10 +107,12 @@ jobs:
             ./scripts/Build-Release.ps1 @parameters
             ./scripts/Test-Installer.ps1 -Installer out/release/Encoder-by-Maximilian-Setup.exe
             $files = @('out/release/Encoder-by-Maximilian-Setup.exe')
+            $visibility = '--prerelease'
             if ($parameters.SigningKey) {
               $files += 'out/release/encoder-update.json', 'out/release/encoder-update.sig'
+              $visibility = '--latest'
             }
-            gh release create "v$env:RELEASE_VERSION" @files --target $env:GITHUB_SHA --latest `
+            gh release create "v$env:RELEASE_VERSION" @files --target $env:GITHUB_SHA $visibility `
               --title "Encoder by Maximilian $env:RELEASE_VERSION" --generate-notes
             if ($LASTEXITCODE -ne 0) { throw 'GitHub konnte das Release nicht veröffentlichen.' }
           } finally {

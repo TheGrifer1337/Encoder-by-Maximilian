@@ -30,7 +30,7 @@ internal static class Program
             string? installer;
             using (new FileStream(Path.Combine(Data, ".lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
-            using (var window = new MainWindow(update))
+            using (var window = new MainWindow(update, VaultPath))
             {
                 Application.Run(window);
                 installer = update.TakeReadyInstaller();

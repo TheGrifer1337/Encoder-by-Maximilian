@@ -4,8 +4,8 @@ Verschlüsselter Dateitresor für Windows 11 (64 Bit).
 
 1. Lade `Encoder-by-Maximilian-Setup.exe` aus den GitHub Releases und starte den Installer.
 2. Lege beim ersten Start ein Tresor-Passwort mit mindestens 14 Zeichen fest.
-3. Füge Dateien oder Ordner hinzu. Bilder in JPEG-, PNG-, BMP-, GIF- und TIFF-Formaten kannst du direkt im Tresor ansehen.
-4. Über **Sperren** schließt du den Tresor sofort. Bei einer Windows-Sitzungssperre oder nach fünf Minuten Inaktivität sperrt er sich automatisch.
+3. Füge Dateien oder Ordner hinzu. Öffne Ordner und Bilder per Doppelklick oder über **Öffnen**. Mit **Nach oben** gelangst du zum übergeordneten Ordner. JPEG-, PNG-, BMP-, GIF- und TIFF-Bilder lassen sich im Tresorfenster ansehen.
+4. Über **Sperren** schließt du die Bildfenster und sperrst den Tresor sofort. Beim Schließen der App werden ebenfalls alle Bildansichten geschlossen. Beim nächsten Start brauchst du wieder dein Passwort. Bei einer Windows-Sitzungssperre oder nach fünf Minuten Inaktivität sperrt sich der Tresor automatisch.
 
 Der Tresor liegt unter `%LOCALAPPDATA%\Encoder by Maximilian\vault`. Im Explorer sind dort verschlüsselte Dateien mit internen Namen sichtbar. Originale bleiben beim Import an ihrem bisherigen Speicherort. Beim Export entsteht eine unverschlüsselte Kopie. Bewahre das Passwort sicher auf, da es keinen Passwort-Reset gibt.
 
