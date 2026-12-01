@@ -299,7 +299,7 @@ internal sealed class VaultMedia : UserControl
             thumbnailRunning=false;
             nextPreview();
           };
-          const watchdog=setTimeout(finish,3500);
+          const watchdog=setTimeout(finish,8000);
           video.addEventListener('error',finish,{once:true});
           video.addEventListener('loadeddata',()=>{
             if(done) return;
@@ -319,7 +319,7 @@ internal sealed class VaultMedia : UserControl
             queue.push([record.target.dataset.index,record.target]);
           }
           nextPreview();
-        });
+        },{rootMargin:'120px'});
         entries.forEach((entry,i)=>{
           const card=document.createElement('button');
           card.type='button';

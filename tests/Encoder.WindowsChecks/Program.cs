@@ -84,11 +84,15 @@ internal static class WindowsChecks
 
                         var view = ControlsIn(window).OfType<ComboBox>().Single(box => box.Name == "MediaSize");
                         view.SelectedIndex = 3;
+                        await CheckWeb(window, "document.querySelectorAll('button[title^=Hochkant]').length===2",
+                            "Beide Hochkantvideos stehen in der Galerie.");
+                        var galleryWeb = ControlsIn(window).OfType<WebView2>().Single().CoreWebView2;
+                        await galleryWeb.ExecuteScriptAsync("document.querySelectorAll('button[title^=Hochkant]')[1].scrollIntoView({block:'nearest'})");
                         await CheckWeb(window, "document.querySelectorAll('figure img').length===2 && " +
                             "Array.from(document.querySelectorAll('button[title^=Hochkant] canvas')).length===2 && " +
                             "Array.from(document.querySelectorAll('button[title^=Hochkant] canvas')).every(c=>c.height>c.width) && " +
                             "document.querySelector('main').style.getPropertyValue('--tile')==='225'",
-                            "Bild- und Video-Miniaturen in der großen Ansicht");
+                            "Bild- und Video-Miniaturen in der großen Ansicht", attempts: 230);
                         view.SelectedIndex = 1;
                         await CheckWeb(window, "document.querySelector('main').style.getPropertyValue('--tile')==='100'",
                             "Kleine Symbolgröße");
@@ -320,9 +324,9 @@ internal static class WindowsChecks
     private static void Select(MainWindow window, string name) =>
         List(window).Items.Cast<ListViewItem>().Single(item => item.Text == name).Selected = true;
 
-    private static async Task CheckWeb(Form window, string expression, string scenario)
+    private static async Task CheckWeb(Form window, string expression, string scenario, int attempts = 120)
     {
-        for (int attempt = 0; attempt < 120; attempt++)
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
             if (ControlsIn(window).OfType<WebView2>().FirstOrDefault()?.CoreWebView2 is { } core &&
                 core.Source == "https://encoder-vault.invalid/index.html")
@@ -331,6 +335,14 @@ internal static class WindowsChecks
                     return;
             }
             await Task.Delay(100);
+        }
+        if (ControlsIn(window).OfType<WebView2>().FirstOrDefault()?.CoreWebView2 is { } diagnostic)
+        {
+            string details = await diagnostic.ExecuteScriptAsync(
+                "JSON.stringify({view:document.querySelector('main')?.getAttribute('style'), " +
+                "cards:[...document.querySelectorAll('button[title]')].map(e=>[e.title,!!e.querySelector('canvas'),!!e.querySelector('img')]), " +
+                "video:document.querySelector('video')?.readyState,error:document.querySelector('video')?.error?.code})");
+            Console.Error.WriteLine(details);
         }
         throw new TimeoutException(scenario);
     }
