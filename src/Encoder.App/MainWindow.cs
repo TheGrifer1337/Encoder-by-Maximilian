@@ -16,11 +16,17 @@ internal sealed class MainWindow : Form
     private readonly CancellationTokenSource closing = new();
     private readonly System.Windows.Forms.Timer autoLock = new() { Interval = 5000 };
     private readonly string vaultPath;
-    private readonly Dictionary<Guid, ImageWindow> viewers = [];
+    private readonly Dictionary<Guid, (Form Window, string EntryPath)> viewers = [];
     private TreeView? tree;
     private Label? details;
     private PictureBox? picture;
     private ListView? folderContents;
+    private Control? mediaPanel;
+    private VaultMedia? gallery;
+    private ComboBox? mediaSize;
+    private Label? mediaSizeLabel;
+    private VaultEntry? gallerySelection;
+    private int viewMode = 2;
     private Button? up;
     private Vault? vault;
     private bool busy;
@@ -213,9 +219,29 @@ internal sealed class MainWindow : Form
         details.TextAlign = ContentAlignment.MiddleLeft;
         details.AutoEllipsis = true;
         details.ForeColor = Muted;
+        mediaSize = new ComboBox
+        {
+            Name = "MediaSize", Dock = DockStyle.Right, Width = 90, DropDownStyle = ComboBoxStyle.DropDownList,
+            AccessibleName = "Symbolgröße"
+        };
+        mediaSize.Items.AddRange(["Liste", "Klein", "Mittel", "Groß"]);
+        mediaSize.SelectedIndex = viewMode;
+        mediaSize.SelectedIndexChanged += (_, _) =>
+        {
+            viewMode = mediaSize.SelectedIndex;
+            ShowSelection();
+        };
+        mediaSizeLabel = new Label
+        {
+            Text = "Ansicht", Dock = DockStyle.Right, Width = 62, TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Muted
+        };
         location.Controls.Add(details);
+        location.Controls.Add(mediaSizeLabel);
+        location.Controls.Add(mediaSize);
         location.Controls.Add(up);
         split.Panel1.Controls.Add(tree);
+        mediaPanel = split.Panel2;
         split.Panel2.Controls.Add(folderContents);
         split.Panel2.Controls.Add(picture);
         split.Panel2.Controls.Add(location);
@@ -251,6 +277,7 @@ internal sealed class MainWindow : Form
 
     private void ResetContent()
     {
+        CloseGallery();
         ClearImage();
         var previous = content.Controls.Cast<Control>().ToArray();
         content.Controls.Clear();
@@ -259,6 +286,9 @@ internal sealed class MainWindow : Form
         tree = null;
         picture = null;
         folderContents = null;
+        mediaPanel = null;
+        mediaSize = null;
+        mediaSizeLabel = null;
         up = null;
         details = null;
         AcceptButton = null;
@@ -266,6 +296,8 @@ internal sealed class MainWindow : Form
 
     private VaultEntry? SelectedEntry()
     {
+        if (gallery is not null && gallerySelection is not null)
+            return gallerySelection;
         if (folderContents is { Visible: true } list && list.SelectedItems.Count != 0)
             return list.SelectedItems[0].Tag as VaultEntry;
         return tree?.SelectedNode?.Tag as VaultEntry;
@@ -313,13 +345,48 @@ internal sealed class MainWindow : Form
             return;
 
         lastActivity = Environment.TickCount64;
+        CloseGallery();
         ClearImage();
         up!.Enabled = node.Parent is not null;
+        bool isDirectory = node.Tag is not VaultEntry { Blob: not null };
+        mediaSize!.Visible = isDirectory;
+        mediaSizeLabel!.Visible = isDirectory;
         if (node.Tag is not VaultEntry { Blob: not null } entry)
         {
             picture!.Visible = false;
-            folderContents!.Visible = true;
+            folderContents!.Visible = viewMode == 0;
             details!.Text = node.Parent is null ? "Tresor" : "Tresor / " + node.Name.Replace("/", " / ");
+            if (viewMode != 0)
+            {
+                var entries = node.Nodes.Cast<TreeNode>().Select(child => child.Tag).OfType<VaultEntry>().ToArray();
+                var view = new VaultMedia(vault, entries, viewMode switch { 1 => 100, 2 => 150, _ => 225 });
+                gallery = view;
+                view.EntrySelected += (selected, open) =>
+                {
+                    if (busy || lockPending || closePending || gallery != view)
+                        return;
+                    lastActivity = Environment.TickCount64;
+                    gallerySelection = selected;
+                    if (open)
+                        OpenEntry(selected);
+                };
+                view.PreviewUnavailable += () =>
+                {
+                    if (gallery != view)
+                        return;
+                    BeginInvoke(() =>
+                    {
+                        if (gallery == view && mediaSize is not null)
+                        {
+                            mediaSize.SelectedIndex = 0;
+                            status.Text = "Miniaturen sind momentan nicht verfügbar. Ordner können in der Liste geöffnet werden.";
+                        }
+                    });
+                };
+                mediaPanel!.Controls.Add(view);
+                mediaPanel.Controls.SetChildIndex(view, 1);
+                return;
+            }
             folderContents.BeginUpdate();
             try
             {
@@ -329,7 +396,8 @@ internal sealed class MainWindow : Form
                     if (child.Tag is not VaultEntry item)
                         continue;
                     bool isFolder = item.Blob is null;
-                    string kind = isFolder ? "Ordner" : VaultImages.Supports(item) ? "Bild" : "Datei";
+                    string kind = isFolder ? "Ordner" : VaultImages.Supports(item) ? "Bild" :
+                        VaultMedia.VideoType(item) is not null ? "Video" : "Datei";
                     string size = isFolder ? "" : $"{item.Length:N0} B";
                     folderContents.Items.Add(new ListViewItem([child.Text, kind, size]) { Tag = item });
                 }
@@ -353,7 +421,7 @@ internal sealed class MainWindow : Form
         if (tree?.SelectedNode?.Parent is TreeNode parent)
         {
             tree.SelectedNode = parent;
-            folderContents?.Focus();
+            ((Control?)gallery ?? folderContents)?.Focus();
         }
     }
 
@@ -369,27 +437,30 @@ internal sealed class MainWindow : Form
             {
                 tree.SelectedNode = folder;
                 folder.Expand();
-                folderContents!.Focus();
+                ((Control?)gallery ?? folderContents)?.Focus();
             }
             return;
         }
 
-        if (!VaultImages.Supports(entry))
+        bool video = VaultMedia.VideoType(entry) is not null;
+        if (!video && !VaultImages.Supports(entry))
         {
             status.Text = "Für diesen Dateityp gibt es keine Ansicht im Tresor.";
             return;
         }
 
-        if (viewers.TryGetValue(id, out ImageWindow? open))
+        if (viewers.TryGetValue(id, out var open))
         {
-            open.Activate();
+            open.Window.Activate();
             return;
         }
 
         try
         {
-            var window = new ImageWindow(entry.Path, VaultImages.Load(vault, entry));
-            viewers.Add(id, window);
+            Form window = video
+                ? new VideoWindow(vault, entry)
+                : new ImageWindow(entry.Path, VaultImages.Load(vault, entry));
+            viewers.Add(id, (window, entry.Path));
             window.FormClosed += (_, _) => viewers.Remove(id);
             window.Activated += (_, _) => lastActivity = Environment.TickCount64;
             try { window.Show(this); }
@@ -411,11 +482,20 @@ internal sealed class MainWindow : Form
         image.Dispose();
     }
 
+    private void CloseGallery()
+    {
+        VaultMedia? open = gallery;
+        gallery = null;
+        gallerySelection = null;
+        open?.Dispose();
+    }
+
     private void CloseMedia()
     {
+        CloseGallery();
         ClearImage();
-        foreach (ImageWindow window in viewers.Values.ToArray())
-            window.Close();
+        foreach (var viewer in viewers.Values.ToArray())
+            viewer.Window.Close();
         viewers.Clear();
     }
 
@@ -541,7 +621,7 @@ internal sealed class MainWindow : Form
             foreach (var viewer in viewers.ToArray())
                 if (viewer.Value.EntryPath.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
                     viewer.Value.EntryPath.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
-                    viewer.Value.Close();
+                    viewer.Value.Window.Close();
             RefreshTree();
         }, "Eintrag aus dem Tresor entfernt.");
     }

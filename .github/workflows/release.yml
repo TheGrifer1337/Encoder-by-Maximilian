@@ -84,7 +84,12 @@ jobs:
       - name: Tresorfenster unter Windows prüfen
         if: steps.release.outputs.build == 'true'
         shell: pwsh
-        run: dotnet run --project tests/Encoder.WindowsChecks -c Release
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'FFmpeg für den MP4-Test konnte nicht installiert werden.' }
+          }
+          dotnet run --project tests/Encoder.WindowsChecks -c Release
       - name: Installer bauen und unter Windows prüfen
         if: steps.release.outputs.build == 'true'
         shell: pwsh

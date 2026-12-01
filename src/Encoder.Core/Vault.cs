@@ -129,6 +129,29 @@ public sealed class Vault : IDisposable
                 TryDelete(BlobPath(blob));
     }
 
+    public Stream OpenRead(VaultEntry entry, long offset, long count)
+    {
+        if (entry.Blob is not Guid blob)
+            throw new ArgumentException("Wähle eine Datei aus.", nameof(entry));
+        ArgumentOutOfRangeException.ThrowIfNegative(offset);
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        if (offset > entry.Length || count > entry.Length - offset)
+            throw new ArgumentOutOfRangeException(nameof(count));
+
+        using var derived = new FileKey(key, blob);
+        return new VaultReadStream(BlobPath(blob), derived.Bytes, entry.Length, offset, count, ChunkSize, TagSize);
+    }
+
+    private sealed class FileKey : IDisposable
+    {
+        internal byte[] Bytes { get; }
+
+        internal FileKey(byte[] key, Guid id) =>
+            Bytes = HMACSHA256.HashData(key, Encoding.ASCII.GetBytes("Encoder/blob/v1/" + id.ToString("N")));
+
+        public void Dispose() => CryptographicOperations.ZeroMemory(Bytes);
+    }
+
     public void ReadFile(VaultEntry entry, Stream destination)
     {
         Guid blob = entry.Blob ?? throw new ArgumentException("Wähle eine Datei aus.");
@@ -306,10 +329,8 @@ public sealed class Vault : IDisposable
 
     private void Transfer(Stream source, Stream destination, Guid id, long length, bool encrypt)
     {
-        byte[] context = Encoding.ASCII.GetBytes("Encoder/blob/v1/" + id.ToString("N"));
-        byte[] fileKey = HMACSHA256.HashData(key, context);
-        using var aes = new AesGcm(fileKey, TagSize);
-        CryptographicOperations.ZeroMemory(fileKey);
+        using var fileKey = new FileKey(key, id);
+        using var aes = new AesGcm(fileKey.Bytes, TagSize);
         int bufferLength = (int)Math.Min(ChunkSize, length);
         byte[] plain = new byte[bufferLength];
         byte[] cipher = new byte[bufferLength];

@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Drawing.Imaging;
+using Microsoft.Web.WebView2.WinForms;
 using Encoder.App;
 using Encoder.Core;
 using Application = System.Windows.Forms.Application;
@@ -24,6 +26,17 @@ internal static class WindowsChecks
                 bitmap.Save(Path.Combine(nested, "Bild B.png"), ImageFormat.Png);
             }
 
+            string video = Path.Combine(nested, "Kurzvideo.mp4");
+            var arguments = new ProcessStartInfo("ffmpeg") { UseShellExecute = false };
+            foreach (string argument in new[] { "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=128x96:r=24:d=2",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", video })
+                arguments.ArgumentList.Add(argument);
+            using (Process ffmpeg = Process.Start(arguments)!)
+            {
+                if (!ffmpeg.WaitForExit(15000) || ffmpeg.ExitCode != 0)
+                    throw new InvalidOperationException("MP4-Testdatei konnte nicht erzeugt werden.");
+            }
+
             using (Vault vault = Vault.Create(root, Password))
                 vault.Add([folder]);
 
@@ -38,23 +51,43 @@ internal static class WindowsChecks
                         await Unlock(window);
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
-                        Check(List(window).Items.Count == 2, "Ordner zeigt seine Bilder an.");
+                        Check(List(window).Items.Count == 3, "Ordner zeigt Bilder und das Video an.");
                         FindButton(window, "Nach oben").PerformClick();
                         Check(List(window).Items.Count == 1, "Zurück zum übergeordneten Ordner.");
                         OpenFolder(window, "Unterordner");
 
+                        var view = ControlsIn(window).OfType<ComboBox>().Single(box => box.Name == "MediaSize");
+                        view.SelectedIndex = 3;
+                        await CheckWeb(window, "document.querySelectorAll('figure img').length===2 && " +
+                            "document.querySelector('figure canvas')!==null && " +
+                            "document.querySelector('main').style.getPropertyValue('--tile')==='225'",
+                            "Bild- und Video-Miniaturen in der großen Ansicht");
+                        view.SelectedIndex = 1;
+                        await CheckWeb(window, "document.querySelector('main').style.getPropertyValue('--tile')==='100'",
+                            "Kleine Symbolgröße");
+                        view.SelectedIndex = 0;
+                        Select(window, "Kurzvideo.mp4");
+                        FindButton(window, "Öffnen").PerformClick();
+                        var player = window.OwnedForms.OfType<VideoWindow>().Single();
+                        await CheckWeb(player, "document.querySelector('video').readyState >= 2 && " +
+                            "document.querySelector('video').videoWidth === 128", "MP4 wird direkt im Programm dekodiert");
                         ImageWindow[] beforeLock = OpenImages(window);
                         FindButton(window, "Sperren").PerformClick();
                         Check(beforeLock.All(image => image.IsDisposed) && window.OwnedForms.Length == 0,
                             "Sperren schließt und entsorgt beide Bildfenster.");
+                        Check(player.IsDisposed, "Sperren schließt auch das Videofenster.");
                         Check(Locked(window), "Sperren zeigt das Passwortfeld und keinen Ordnerinhalt.");
 
                         await Unlock(window);
                         OpenFolder(window, "Fotos");
                         OpenFolder(window, "Unterordner");
                         ImageWindow[] beforeExit = OpenImages(window);
+                        Select(window, "Kurzvideo.mp4");
+                        FindButton(window, "Öffnen").PerformClick();
+                        var videoAtExit = window.OwnedForms.OfType<VideoWindow>().Single();
                         window.Close();
                         Check(beforeExit.All(image => image.IsDisposed), "Programmende schließt und entsorgt beide Bildfenster.");
+                        Check(videoAtExit.IsDisposed, "Programmende schließt auch das Videofenster.");
                         finished = true;
                     }
                     catch (Exception ex) { failure = ex; }
@@ -64,10 +97,10 @@ internal static class WindowsChecks
                             window.Close();
                     }
                 };
-                using var watchdog = new System.Windows.Forms.Timer { Interval = 20_000 };
+                using var watchdog = new System.Windows.Forms.Timer { Interval = 65_000 };
                 watchdog.Tick += (_, _) =>
                 {
-                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 20 Sekunden abgeschlossen.");
+                    failure = new TimeoutException("Der Fenstertest wurde nicht innerhalb von 65 Sekunden abgeschlossen.");
                     Application.ExitThread();
                 };
                 watchdog.Start();
@@ -81,7 +114,7 @@ internal static class WindowsChecks
             using (var restarted = new MainWindow(new ReleaseUpdate(), root))
                 Check(Locked(restarted), "Ein neu gestarteter Tresor verlangt nach dem Passwort.");
             using (Vault reopened = Vault.Open(root, Password))
-                Check(reopened.Entries.Count == 4, "Schließen und Sperren erhalten den Tresorinhalt.");
+                Check(reopened.Entries.Count == 5, "Schließen und Sperren erhalten den Tresorinhalt.");
             Console.WriteLine("Ordnernavigation, parallele Bildansichten, Sperren, Programmende und Neustart sind geprüft.");
             return 0;
         }
@@ -103,8 +136,11 @@ internal static class WindowsChecks
         FindButton(window, "Entsperren").PerformClick();
         for (int attempt = 0; attempt < 100; attempt++)
         {
-            if (ControlsIn(window).OfType<ListView>().Any())
+            if (ControlsIn(window).OfType<ComboBox>().SingleOrDefault(box => box.Name == "MediaSize") is ComboBox view)
+            {
+                view.SelectedIndex = 0;
                 return;
+            }
             await Task.Delay(50);
         }
         throw new TimeoutException("Für den entsperrten Tresor wird kein Ordnerbrowser angezeigt.");
@@ -112,14 +148,13 @@ internal static class WindowsChecks
 
     private static void OpenFolder(MainWindow window, string name)
     {
-        ListView list = List(window);
-        list.Items.Cast<ListViewItem>().Single(item => item.Text == name).Selected = true;
+        Select(window, name);
         FindButton(window, "Öffnen").PerformClick();
     }
 
     private static ImageWindow[] OpenImages(MainWindow window)
     {
-        foreach (ListViewItem item in List(window).Items)
+        foreach (ListViewItem item in List(window).Items.Cast<ListViewItem>().Where(item => item.Text.EndsWith(".png")))
         {
             item.Selected = true;
             FindButton(window, "Öffnen").PerformClick();
@@ -128,6 +163,24 @@ internal static class WindowsChecks
         ImageWindow[] viewers = window.OwnedForms.OfType<ImageWindow>().ToArray();
         Check(viewers.Length == 2 && viewers.All(image => image.Visible), "Beide Bilder öffnen sich im Tresor.");
         return viewers;
+    }
+
+    private static void Select(MainWindow window, string name) =>
+        List(window).Items.Cast<ListViewItem>().Single(item => item.Text == name).Selected = true;
+
+    private static async Task CheckWeb(Form window, string expression, string scenario)
+    {
+        for (int attempt = 0; attempt < 120; attempt++)
+        {
+            if (ControlsIn(window).OfType<WebView2>().FirstOrDefault()?.CoreWebView2 is { } core &&
+                core.Source == "https://encoder-vault.invalid/index.html")
+            {
+                if (await core.ExecuteScriptAsync("(()=>{try{return " + expression + "}catch{return false}})()") == "true")
+                    return;
+            }
+            await Task.Delay(100);
+        }
+        throw new TimeoutException(scenario);
     }
 
     private static ListView List(MainWindow window) =>

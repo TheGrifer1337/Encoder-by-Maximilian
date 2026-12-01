@@ -28,6 +28,14 @@ try
     {
         VaultEntry folder = vault.Entries.First(entry => entry.Path == "Geschützte Fotos");
         VaultEntry file = vault.Entries.First(entry => entry.Path == "Urlaubsfoto.png");
+        using (Stream range = vault.OpenRead(file, 1024 * 1024 - 15, 70))
+        {
+            byte[] excerpt = new byte[70];
+            range.ReadExactly(excerpt);
+            Check(excerpt.AsSpan().SequenceEqual(data.AsSpan(1024 * 1024 - 15, 70)), "Verschlüsselte Bereichslesegrenze");
+            range.Seek(-7, SeekOrigin.End);
+            Check(range.ReadByte() == excerpt[^7], "Springen im verschlüsselten Stream");
+        }
         byte[] cipher = File.ReadAllBytes(Path.Combine(vaultPath, file.Blob!.Value.ToString("N") + ".enc"));
         Check(!cipher.AsSpan(0, 100).SequenceEqual(data.AsSpan(0, 100)), "Verschlüsselte Dateiinhalte");
         byte[] catalog = File.ReadAllBytes(Path.Combine(vaultPath, "catalog.enc"));
@@ -52,6 +60,8 @@ try
         byte[] cipher = File.ReadAllBytes(blob);
         cipher[^1] ^= 0x80;
         File.WriteAllBytes(blob, cipher);
+        using (Stream range = vault.OpenRead(file, file.Length - 1, 1))
+            Throws<CryptographicException>(() => range.ReadByte());
         string target = Path.Combine(scratch, "corrupt.png");
         Throws<CryptographicException>(() => vault.Export(file, target));
         Check(!File.Exists(target) && !Directory.EnumerateFiles(scratch, "*.part").Any(), "Manipulationsschutz");
