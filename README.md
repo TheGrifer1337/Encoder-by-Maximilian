@@ -17,7 +17,7 @@ Der Installer installiert für das aktuelle Windows-Konto. Standardmäßig liegt
 
 - **Tresor durchsuchen** findet Dateien und Ordner über ihren Namen oder Pfad.
 - **Umbenennen / Verschieben** ändert den Namen oder Zielordner eines ausgewählten Eintrags.
-- PDFs öffnen sich im Tresorfenster mit Seitenwechsel. Bilder lassen sich mit **+**, **−** und **Einpassen** skalieren.
+- PDFs bis 128 MiB öffnen sich im Tresorfenster mit Seitenwechsel. Bilder lassen sich mit **+**, **−** und **Einpassen** skalieren.
 - Der Videoplayer bietet **Dauerschleife**, **90° drehen** und **Zoom**. Vergrößerte Videos kannst du mit gedrückter Maustaste verschieben.
 
 ## Updates

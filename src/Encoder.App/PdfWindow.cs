@@ -7,7 +7,9 @@ namespace Encoder.App;
 internal sealed class PdfWindow : Form
 {
     private readonly Stream input;
-    private readonly IRandomAccessStream source;
+    private readonly InMemoryRandomAccessStream source = new();
+    private readonly Stream output;
+    private readonly CancellationTokenSource closing = new();
     private readonly PictureBox picture = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom };
     private readonly ToolStripButton previous = new("Zurück") { Enabled = false };
     private readonly ToolStripButton next = new("Weiter") { Enabled = false };
@@ -19,9 +21,17 @@ internal sealed class PdfWindow : Form
 
     internal PdfWindow(Vault vault, VaultEntry entry)
     {
+        if (entry.Length > 128L * 1024 * 1024)
+            throw new IOException("Die PDF-Vorschau unterstützt Dateien bis 128 MiB.");
+
         input = vault.OpenRead(entry, 0, entry.Length);
-        try { source = input.AsRandomAccessStream(); }
-        catch { input.Dispose(); throw; }
+        try { output = source.AsStreamForWrite(); }
+        catch
+        {
+            input.Dispose();
+            source.Dispose();
+            throw;
+        }
         Text = entry.Path[(entry.Path.LastIndexOf('/') + 1)..] + " – " + Program.Name;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(850, 680);
@@ -46,6 +56,12 @@ internal sealed class PdfWindow : Form
     {
         try
         {
+            CancellationToken cancellation = closing.Token;
+            await input.CopyToAsync(output, 64 * 1024, cancellation);
+            await output.FlushAsync(cancellation);
+            input.Dispose();
+            cancellation.ThrowIfCancellationRequested();
+            source.Seek(0);
             var loaded = await PdfDocument.LoadFromStreamAsync(source);
             if (closed)
                 return;
@@ -115,11 +131,14 @@ internal sealed class PdfWindow : Form
         if (disposing && !closed)
         {
             closed = true;
+            closing.Cancel();
             picture.Image?.Dispose();
             picture.Image = null;
             document = null;
+            output.Dispose();
             source.Dispose();
             input.Dispose();
+            closing.Dispose();
         }
         base.Dispose(disposing);
     }

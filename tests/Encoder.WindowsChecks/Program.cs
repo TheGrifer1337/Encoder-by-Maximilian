@@ -74,8 +74,13 @@ internal static class WindowsChecks
                         var pdf = window.OwnedForms.OfType<PdfWindow>().Single();
                         var pdfTools = ControlsIn(pdf).OfType<ToolStrip>().Single();
                         var nextPage = pdfTools.Items.OfType<ToolStripButton>().Single(button => button.Text == "Weiter");
-                        await CheckUntil(() => nextPage.Enabled && ControlsIn(pdf).OfType<PictureBox>().Single().Image is not null,
-                            "Das PDF wird direkt aus dem Tresor gerendert.");
+                        var pdfStatus = pdfTools.Items.OfType<ToolStripLabel>().Single();
+                        await CheckUntil(() =>
+                        {
+                            if (pdfStatus.Text.Contains("konnte nicht", StringComparison.Ordinal))
+                                throw new InvalidOperationException(pdfStatus.Text);
+                            return nextPage.Enabled && ControlsIn(pdf).OfType<PictureBox>().Single().Image is not null;
+                        }, "Das PDF wird direkt aus dem Tresor gerendert.");
                         nextPage.PerformClick();
                         await CheckUntil(() => pdfTools.Items.OfType<ToolStripLabel>().Single().Text == "Seite 2 von 2",
                             "Die zweite PDF-Seite ist sichtbar.");
@@ -205,7 +210,7 @@ internal static class WindowsChecks
         string[] objects =
         [
             "<< /Type /Catalog /Pages 2 0 R >>",
-            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+            "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /Resources << >> >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R >>",
             $"<< /Length {pageStream.Length} >>\nstream\n{pageStream}\nendstream"

@@ -312,6 +312,7 @@ internal sealed class VaultMedia : UserControl
             finish();
           },{once:true});
           video.src='/video/'+i;
+          video.play().catch(()=>{});
         }
         const observer=new IntersectionObserver(records=>{
           for(const record of records) if(record.isIntersecting){
