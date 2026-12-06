@@ -24,6 +24,8 @@ internal sealed class VaultMedia : UserControl
     internal event Action<VaultEntry, bool>? EntrySelected;
     internal event Action? PreviewUnavailable;
     internal event Action<bool?>? FullscreenRequested;
+    internal event Action<int>? NavigateRequested;
+    internal event Action? PlayerLoaded;
 
     internal void UpdateFullscreenButton(bool fullscreen)
     {
@@ -82,6 +84,12 @@ internal sealed class VaultMedia : UserControl
             {
                 if (!closed && !args.IsSuccess)
                     ShowUnavailable("Die Medienansicht konnte nicht geladen werden.");
+                if (!closed && args.IsSuccess && player)
+                {
+                    PlayerLoaded?.Invoke();
+                    if (Form.ActiveForm == FindForm())
+                        web.Focus();
+                }
             };
             web.Visible = true;
             message.Visible = false;
@@ -115,6 +123,8 @@ internal sealed class VaultMedia : UserControl
                 FullscreenRequested?.Invoke(null);
             else if (message == "fullscreen:exit")
                 FullscreenRequested?.Invoke(false);
+            else if (message is "navigate:left" or "navigate:right")
+                NavigateRequested?.Invoke(message == "navigate:left" ? -1 : 1);
             return;
         }
         string[] fields = message.Split(':');
@@ -474,6 +484,12 @@ internal sealed class VaultMedia : UserControl
           }
         });
         document.addEventListener('keydown',event=>{
+          if(!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+             (event.key==='ArrowLeft' || event.key==='ArrowRight')){
+            event.preventDefault();
+            if(!event.repeat) host.postMessage(event.key==='ArrowLeft'?'navigate:left':'navigate:right');
+            return;
+          }
           if(event.repeat) return;
           if(event.key==='F11'){
             event.preventDefault();

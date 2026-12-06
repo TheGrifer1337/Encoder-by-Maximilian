@@ -9,16 +9,17 @@ internal sealed class ImageWindow : Form
     private readonly ToolStripButton larger = new("+") { ToolTipText = "Vergrößern" };
     private int zoom = 100;
 
+    internal event Action<int>? Navigate;
+
     internal ImageWindow(string entryPath, Bitmap image)
     {
-        Text = entryPath[(entryPath.LastIndexOf('/') + 1)..] + " – " + Program.Name;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(850, 620);
         MinimumSize = new Size(320, 240);
         BackColor = Color.FromArgb(15, 23, 38);
         ShowInTaskbar = false;
         KeyPreview = true;
-        picture.Image = image;
+        DisplayImage(entryPath, image);
         canvas.Controls.Add(picture);
         var fit = new ToolStripButton("Einpassen");
         var toolbar = new ToolStrip { Dock = DockStyle.Top, GripStyle = ToolStripGripStyle.Hidden };
@@ -43,6 +44,25 @@ internal sealed class ImageWindow : Form
             if (e.KeyCode == Keys.Escape)
                 Close();
         };
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData is Keys.Left or Keys.Right)
+        {
+            Navigate?.Invoke(keyData == Keys.Left ? -1 : 1);
+            return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    internal void DisplayImage(string entryPath, Bitmap image)
+    {
+        Image? previous = picture.Image;
+        picture.Image = image;
+        previous?.Dispose();
+        Text = entryPath[(entryPath.LastIndexOf('/') + 1)..] + " – " + Program.Name;
+        SetZoom(100);
     }
 
     private void SetZoom(int value)
