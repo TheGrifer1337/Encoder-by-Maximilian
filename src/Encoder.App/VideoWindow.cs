@@ -4,25 +4,48 @@ namespace Encoder.App;
 
 internal sealed class VideoWindow : Form
 {
-    private readonly VaultMedia media;
+    private VaultMedia? media;
     private Rectangle windowedBounds;
     private FormWindowState windowedState;
     private bool fullscreen;
 
+    internal event Action<int>? Navigate;
+    internal Rectangle WindowedBounds => fullscreen ? windowedBounds : RestoreBounds;
+    internal FormWindowState WindowedState => fullscreen ? windowedState : WindowState;
+
     internal VideoWindow(Vault vault, VaultEntry entry)
     {
-        Text = entry.Path[(entry.Path.LastIndexOf('/') + 1)..] + " – " + Program.Name;
         StartPosition = FormStartPosition.CenterParent;
         ClientSize = new Size(900, 600);
         MinimumSize = new Size(380, 260);
         ShowInTaskbar = false;
-        media = new VaultMedia(vault, [entry], 0, player: true);
-        media.FullscreenRequested += requested => SetFullscreen(requested ?? !fullscreen);
-        Controls.Add(media);
+        DisplayVideo(vault, entry);
+    }
+
+    internal void DisplayVideo(Vault vault, VaultEntry entry)
+    {
+        media?.Dispose();
+        Text = entry.Path[(entry.Path.LastIndexOf('/') + 1)..] + " – " + Program.Name;
+        var player = new VaultMedia(vault, [entry], 0, player: true);
+        media = player;
+        player.FullscreenRequested += requested => SetFullscreen(requested ?? !fullscreen);
+        player.NavigateRequested += direction => BeginInvoke(() =>
+        {
+            if (!IsDisposed && media == player)
+                Navigate?.Invoke(direction);
+        });
+        player.PlayerLoaded += () => player.UpdateFullscreenButton(fullscreen);
+        Controls.Add(player);
+        player.Focus();
     }
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData is Keys.Left or Keys.Right)
+        {
+            Navigate?.Invoke(keyData == Keys.Left ? -1 : 1);
+            return true;
+        }
         if (keyData == Keys.F11 || (keyData == Keys.Escape && fullscreen))
         {
             SetFullscreen(keyData == Keys.F11 && !fullscreen);
@@ -53,6 +76,6 @@ internal sealed class VideoWindow : Form
         }
 
         fullscreen = enabled;
-        media.UpdateFullscreenButton(enabled);
+        media?.UpdateFullscreenButton(enabled);
     }
 }

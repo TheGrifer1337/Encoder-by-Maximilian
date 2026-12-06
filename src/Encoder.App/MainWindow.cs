@@ -19,7 +19,7 @@ internal sealed class MainWindow : Form
     private readonly ReleaseUpdate updates;
     private readonly Button updateButton;
     private readonly Label updateStatus;
-    private readonly Dictionary<Guid, (Form Window, string EntryPath)> viewers = [];
+    private readonly Dictionary<Form, (VaultEntry Entry, string SearchTerm)> viewers = [];
     private TreeView? tree;
     private Label? details;
     private PictureBox? picture;
@@ -234,7 +234,7 @@ internal sealed class MainWindow : Form
             if (picker.ShowDialog(this) == DialogResult.OK)
                 await Import([picker.SelectedPath]);
         }));
-        toolbar.Controls.Add(Button("Öffnen", (_, _) => OpenEntry(SelectedEntry())));
+        toolbar.Controls.Add(Button("Öffnen", (_, _) => OpenEntry(SelectedEntry(), SearchTerm)));
         toolbar.Controls.Add(Button("Exportieren", async (_, _) => await Export()));
         toolbar.Controls.Add(Button("Umbenennen / Verschieben", async (_, _) => await RelocateEntry()));
         toolbar.Controls.Add(Button("Entfernen", async (_, _) => await RemoveEntry()));
@@ -266,7 +266,7 @@ internal sealed class MainWindow : Form
             var list = (ListView)sender!;
             list.Columns[0].Width = Math.Max(100, list.ClientSize.Width - 210);
         };
-        folderContents.ItemActivate += (_, _) => OpenEntry(SelectedEntry());
+        folderContents.ItemActivate += (_, _) => OpenEntry(SelectedEntry(), SearchTerm);
 
         var location = new Panel { Dock = DockStyle.Top, Height = 50, Padding = new(8, 6, 8, 6) };
         up = Button("Nach oben", (_, _) => OpenParent());
@@ -525,7 +525,7 @@ internal sealed class MainWindow : Form
         }
     }
 
-    private void OpenEntry(VaultEntry? entry)
+    private void OpenEntry(VaultEntry? entry, string searchTerm = "")
     {
         if (busy || lockPending || closePending || vault is null || entry is null)
             return;
@@ -551,9 +551,11 @@ internal sealed class MainWindow : Form
             return;
         }
 
-        if (viewers.TryGetValue(id, out var open))
+        Form? open = viewers.FirstOrDefault(viewer => viewer.Value.Entry.Blob == id).Key;
+        if (open is not null)
         {
-            open.Window.Activate();
+            viewers[open] = (entry, searchTerm);
+            open.Activate();
             return;
         }
 
@@ -563,18 +565,89 @@ internal sealed class MainWindow : Form
                 ? new VideoWindow(vault, entry)
                 : pdf ? new PdfWindow(vault, entry)
                 : new ImageWindow(entry.Path, VaultImages.Load(vault, entry));
-            viewers.Add(id, (window, entry.Path));
-            window.FormClosed += (_, _) => viewers.Remove(id);
-            window.Activated += (_, _) => lastActivity = Environment.TickCount64;
-            try { window.Show(this); }
-            catch
-            {
-                viewers.Remove(id);
-                window.Dispose();
-                throw;
-            }
+            ShowViewer(window, entry, searchTerm);
         }
         catch (Exception ex) when (VaultImages.IsReadError(ex)) { ShowError(ex.Message); }
+    }
+
+    private void ShowViewer(Form window, VaultEntry entry, string searchTerm)
+    {
+        if (window is ImageWindow imageWindow)
+            imageWindow.Navigate += direction => NavigateMedia(window, direction);
+        else if (window is VideoWindow videoWindow)
+            videoWindow.Navigate += direction => NavigateMedia(window, direction);
+        viewers.Add(window, (entry, searchTerm));
+        window.FormClosed += (_, _) => viewers.Remove(window);
+        window.Activated += (_, _) => lastActivity = Environment.TickCount64;
+        try { window.Show(this); }
+        catch
+        {
+            viewers.Remove(window);
+            window.Dispose();
+            throw;
+        }
+    }
+
+    private void NavigateMedia(Form window, int direction)
+    {
+        if (busy || lockPending || closePending || vault is null || !viewers.TryGetValue(window, out var viewer))
+            return;
+
+        lastActivity = Environment.TickCount64;
+        var (current, searchTerm) = viewer;
+        int separator = current.Path.LastIndexOf('/');
+        string folderPrefix = current.Path[..(separator + 1)];
+        var media = vault.Entries.Where(item => VaultImages.Supports(item) || VaultMedia.VideoType(item) is not null)
+            .Where(item => searchTerm.Length != 0
+                ? item.Path.Contains(searchTerm, StringComparison.OrdinalIgnoreCase)
+                : item.Path.LastIndexOf('/') == separator &&
+                  item.Path.StartsWith(folderPrefix, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(item => item.Path, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+        int index = Array.FindIndex(media, item => item.Blob == current.Blob);
+        if (index < 0)
+            return;
+
+        string? error = null;
+        for (int next = index + direction; next >= 0 && next < media.Length; next += direction)
+        {
+            VaultEntry entry = media[next];
+            try
+            {
+                if (VaultImages.Supports(entry))
+                {
+                    Bitmap image = VaultImages.Load(vault, entry);
+                    if (window is ImageWindow imageWindow)
+                        imageWindow.DisplayImage(entry.Path, image);
+                    else
+                        SwitchViewer(window, new ImageWindow(entry.Path, image), entry, searchTerm);
+                }
+                else if (window is VideoWindow videoWindow)
+                    videoWindow.DisplayVideo(vault, entry);
+                else
+                    SwitchViewer(window, new VideoWindow(vault, entry), entry, searchTerm);
+            }
+            catch (Exception ex) when (VaultImages.IsReadError(ex))
+            {
+                error = ex.Message;
+                continue;
+            }
+            if (viewers.ContainsKey(window))
+                viewers[window] = (entry, searchTerm);
+            return;
+        }
+
+        if (error is not null)
+            MessageBox.Show(window, error, Program.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
+    private void SwitchViewer(Form current, Form next, VaultEntry entry, string searchTerm)
+    {
+        next.StartPosition = FormStartPosition.Manual;
+        next.Bounds = current is VideoWindow video ? video.WindowedBounds : current.RestoreBounds;
+        next.WindowState = current is VideoWindow player ? player.WindowedState : current.WindowState;
+        ShowViewer(next, entry, searchTerm);
+        current.Close();
     }
 
     private void ClearImage()
@@ -597,8 +670,8 @@ internal sealed class MainWindow : Form
     {
         CloseGallery();
         ClearImage();
-        foreach (var viewer in viewers.Values.ToArray())
-            viewer.Window.Close();
+        foreach (Form viewer in viewers.Keys.ToArray())
+            viewer.Close();
         viewers.Clear();
     }
 
@@ -728,10 +801,7 @@ internal sealed class MainWindow : Form
         await Run(async () =>
         {
             string target = await Task.Run(() => vault!.Relocate(entry, targetFolder, targetName));
-            foreach (var viewer in viewers.Values.ToArray())
-                if (viewer.EntryPath.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
-                    viewer.EntryPath.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
-                    viewer.Window.Close();
+            CloseViewersFor(entry);
             searchBox!.Clear();
             int slash = target.LastIndexOf('/');
             RefreshTree(slash < 0 ? "" : target[..slash]);
@@ -752,12 +822,17 @@ internal sealed class MainWindow : Form
         await Run(async () =>
         {
             await Task.Run(() => vault!.Remove(entry));
-            foreach (var viewer in viewers.ToArray())
-                if (viewer.Value.EntryPath.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
-                    viewer.Value.EntryPath.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
-                    viewer.Value.Window.Close();
+            CloseViewersFor(entry);
             RefreshTree();
         }, "Eintrag aus dem Tresor entfernt.");
+    }
+
+    private void CloseViewersFor(VaultEntry entry)
+    {
+        foreach (var (window, (displayed, _)) in viewers.ToArray())
+            if (displayed.Path.Equals(entry.Path, StringComparison.OrdinalIgnoreCase) ||
+                displayed.Path.StartsWith(entry.Path + "/", StringComparison.OrdinalIgnoreCase))
+                window.Close();
     }
 
     private async Task Backup()

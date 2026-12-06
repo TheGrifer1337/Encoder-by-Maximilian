@@ -98,6 +98,45 @@ internal static class WindowsChecks
                             "Array.from(document.querySelectorAll('button[title^=Hochkant] canvas')).every(c=>c.height>c.width) && " +
                             "document.querySelector('main').style.getPropertyValue('--tile')==='225'",
                             "Bild- und Video-Miniaturen in der großen Ansicht", attempts: 230);
+                        await galleryWeb.ExecuteScriptAsync("document.querySelector('button[title=\"Bild A.png\"]')" +
+                            ".dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))");
+                        await CheckUntil(() => window.OwnedForms.OfType<ImageWindow>().Any(),
+                            "Doppelklick auf ein Galeriebild öffnet die Großansicht.");
+                        var imageViewer = window.OwnedForms.OfType<ImageWindow>().Single();
+                        var displayed = ControlsIn(imageViewer).OfType<PictureBox>().Single();
+                        Image first = displayed.Image!;
+                        PressArrow(imageViewer, Keys.Left);
+                        Check(ReferenceEquals(displayed.Image, first), "Vor dem ersten Bild bleibt die Ansicht stehen.");
+                        PressArrow(imageViewer, Keys.Right);
+                        Check(imageViewer.Text.StartsWith("Bild B.png", StringComparison.Ordinal) &&
+                            !ReferenceEquals(displayed.Image, first) && window.OwnedForms.OfType<ImageWindow>().Single() == imageViewer,
+                            "Rechts öffnet das nächste Bild im selben Fenster.");
+                        PressArrow(imageViewer, Keys.Left);
+                        Check(imageViewer.Text.StartsWith("Bild A.png", StringComparison.Ordinal),
+                            "Links öffnet das vorherige Bild.");
+                        PressArrow(imageViewer, Keys.Right);
+                        PressArrow(imageViewer, Keys.Right);
+                        var galleryPlayer = window.OwnedForms.OfType<VideoWindow>().Single();
+                        string firstVideoTitle = galleryPlayer.Text;
+                        Check(imageViewer.IsDisposed, "Rechts wechselt vom letzten Bild zum ersten Video.");
+                        await CheckWeb(galleryPlayer, "document.querySelector('video').readyState >= 2",
+                            "Das erste Video wird beim Blättern geladen.");
+                        await SendPlayerArrow(galleryPlayer, "ArrowRight");
+                        await CheckUntil(() => galleryPlayer.Text != firstVideoTitle,
+                            "Rechts im Web-Videoplayer öffnet das nächste Video im selben Fenster.");
+                        await CheckWeb(galleryPlayer, "document.querySelector('video').readyState >= 2",
+                            "Das nächste Video wird beim Blättern geladen.");
+                        await SendPlayerArrow(galleryPlayer, "ArrowLeft");
+                        await CheckUntil(() => galleryPlayer.Text == firstVideoTitle,
+                            "Links im Web-Videoplayer kehrt zum ersten Video zurück.");
+                        await CheckWeb(galleryPlayer, "document.querySelector('video').readyState >= 2",
+                            "Das vorherige Video wird beim Blättern geladen.");
+                        await SendPlayerArrow(galleryPlayer, "ArrowLeft");
+                        await CheckUntil(() => galleryPlayer.IsDisposed &&
+                            window.OwnedForms.OfType<ImageWindow>().SingleOrDefault()?.Text.StartsWith("Bild B.png", StringComparison.Ordinal) == true,
+                            "Links im ersten Video kehrt zum vorherigen Bild zurück.");
+                        window.OwnedForms.OfType<ImageWindow>().Single().Close();
+
                         view.SelectedIndex = 1;
                         await CheckWeb(window, "document.querySelector('main').style.getPropertyValue('--tile')==='100'",
                             "Kleine Symbolgröße");
@@ -328,6 +367,17 @@ internal static class WindowsChecks
 
     private static void Select(MainWindow window, string name) =>
         List(window).Items.Cast<ListViewItem>().Single(item => item.Text == name).Selected = true;
+
+    private static void PressArrow(ImageWindow window, Keys key)
+    {
+        const int WmKeyDown = 0x0100;
+        var message = Message.Create(window.Handle, WmKeyDown, (IntPtr)(int)key, IntPtr.Zero);
+        Check(window.PreProcessMessage(ref message), $"Die Bildansicht verarbeitet {key}.");
+    }
+
+    private static Task SendPlayerArrow(VideoWindow window, string key) =>
+        ControlsIn(window).OfType<WebView2>().Single().CoreWebView2.ExecuteScriptAsync(
+            $"setTimeout(() => document.dispatchEvent(new KeyboardEvent('keydown',{{key:'{key}',cancelable:true}})), 0)");
 
     private static async Task CheckWeb(Form window, string expression, string scenario, int attempts = 120)
     {
